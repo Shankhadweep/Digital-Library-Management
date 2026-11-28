@@ -1,0 +1,33 @@
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.settings/
+.classpath
+.project
+.springBeans
+.sts4-cache
+
+# Backend (Spring Boot / Maven / Java)
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+backend/oracleJdk-27/
+backend/*.log
+backend/HELP.md
+target/
+
+# Frontend (Node / Vite / React)
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.*.local
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/yarn-error.log*
+frontend/pnpm-debug.log*
+node_modules/
+dist/

@@ -1,0 +1,7 @@
+target/
+.git/
+.gitignore
+.mvn/
+*.md
+notes.txt
+oracleJdk-27/
