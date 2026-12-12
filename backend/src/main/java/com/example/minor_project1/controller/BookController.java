@@ -67,4 +67,18 @@ public class BookController {
         return coverUrl != null ? Map.of("coverUrl", coverUrl) : Collections.emptyMap();
     }
 
+    @DeleteMapping("/{bookId}")
+    public Map<String, Object> deleteBook(@PathVariable("bookId") Integer bookId) {
+        logger.info("Admin deleting book ID #{}", bookId);
+        this.bookService.deleteBook(bookId);
+        return Map.of("message", "Book #" + bookId + " deleted successfully", "deletedBookId", bookId);
+    }
+
+    @DeleteMapping("/by-title")
+    public Map<String, Object> deleteBooksByTitle(@RequestParam("name") String name) {
+        logger.info("Admin deleting all copies of book title '{}'", name);
+        int deletedCount = this.bookService.deleteBooksByTitle(name);
+        return Map.of("message", "Deleted " + deletedCount + " copy/copies of '" + name + "'", "deletedCount", deletedCount);
+    }
+
 }

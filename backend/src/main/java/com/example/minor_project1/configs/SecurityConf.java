@@ -53,6 +53,7 @@ public class SecurityConf {
                                 .requestMatchers(HttpMethod.GET, "/students", "/students/**").hasAnyAuthority("STUDENT", "ADMIN") // Ownership checked in controller
                                 .requestMatchers("/students", "/students/**").hasAuthority("STUDENT")
                                 .requestMatchers(HttpMethod.GET, "/books", "/books/**").permitAll()  // Both authenticated users and visitors can browse books and switch categories
+                                .requestMatchers(HttpMethod.DELETE, "/books", "/books/**").hasAuthority("ADMIN") // Strictly only Admin can delete books
                                 .requestMatchers("/books", "/books/**").hasAuthority("ADMIN")   // Only admin can add, update, delete books
                                 .requestMatchers(HttpMethod.GET, "/transactions/all", "/transactions/all/**").hasAuthority("ADMIN")  // Admin can see all transactions
                                 .requestMatchers(HttpMethod.POST, "/transactions/issue", "/transactions/issue/**", "/transactions/issue-next-available").hasAnyAuthority("STUDENT", "ADMIN")  // Both student and admin can issue books (student strictly for themselves)

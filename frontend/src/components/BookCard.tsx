@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { transactionService } from '../api/transactionService';
 import { transactionStore } from '../api/transactionStore';
 import { borrowRequestStore } from '../api/borrowRequestStore';
+import { bookService } from '../api/bookService';
 import { BookCoverPreview } from './BookCoverPreview';
 import { 
   Book as BookIcon, 
@@ -16,7 +17,8 @@ import {
   Loader2, 
   Layers, 
   Plus,
-  Clock
+  Clock,
+  Trash2
 } from 'lucide-react';
 
 interface BookCardProps {
@@ -41,6 +43,29 @@ export const BookCard: React.FC<BookCardProps> = ({
   const { isAuthenticated, studentId, role, studentProfile, username } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteBook = async () => {
+    if (role !== 'ADMIN') return;
+    if (!book.isAvailable || book.student) {
+      showToast('Return this book before deleting it from the catalog.', 'error', 'Book Currently Issued');
+      return;
+    }
+    if (!window.confirm(`Delete "${book.name}" (ID #${book.id}) permanently from the database?`)) {
+      return;
+    }
+    try {
+      setDeleting(true);
+      await bookService.deleteBook(book.id);
+      showToast(`Book "${book.name}" (ID #${book.id}) deleted from catalog.`, 'success');
+      onRefresh();
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Failed to delete book';
+      showToast(errorMsg, 'error', 'Delete Failed');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const currentStudentId = studentId || studentProfile?.id;
 
@@ -256,6 +281,25 @@ export const BookCard: React.FC<BookCardProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {role === 'ADMIN' && (
+            <button
+              type="button"
+              onClick={handleDeleteBook}
+              disabled={deleting || !book.isAvailable || !!book.student}
+              title={
+                !book.isAvailable || book.student
+                  ? 'Return book before deleting'
+                  : `Delete "${book.name}" (ID #${book.id})`
+              }
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 hover:border-rose-300 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 font-medium text-xs transition disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {deleting ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Trash2 className="w-3 h-3 text-rose-600" />
+              )}
+            </button>
+          )}
           {role === 'ADMIN' && onAddCopy && (
             <button
               type="button"

@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   GraduationCap,
   Hash,
+  Trash2,
 } from 'lucide-react';
 
 interface CopiesModalProps {
@@ -48,6 +49,8 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
   const { isAuthenticated, studentId, role, studentProfile, username, openLoginModal } = useAuth();
   const { showToast } = useToast();
   const [loadingBookId, setLoadingBookId] = useState<number | null>(null);
+  const [deletingBookId, setDeletingBookId] = useState<number | null>(null);
+  const [deletingTitle, setDeletingTitle] = useState(false);
   const [copies, setCopies] = useState<Book[]>([]);
 
   // Inline Issuance State
@@ -186,6 +189,64 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
     setIssuingCopy(null);
     setSearchQuery('');
     onClose();
+  };
+
+  const handleDeleteCopy = async (copy: Book, copyIndex: number) => {
+    if (role !== 'ADMIN') return;
+    if (!copy.isAvailable || copy.student) {
+      showToast('Return this copy before deleting it.', 'error', 'Copy Currently Issued');
+      return;
+    }
+    if (!window.confirm(`Delete Copy #${copyIndex} (ID #${copy.id}) of "${copy.name}"?`)) {
+      return;
+    }
+    try {
+      setDeletingBookId(copy.id);
+      await bookService.deleteBook(copy.id);
+      const remaining = copies.filter((c) => c.id !== copy.id);
+      setCopies(remaining);
+      showToast(`Deleted Copy #${copyIndex} of "${copy.name}".`, 'success');
+      await onRefresh();
+      if (remaining.length === 0) {
+        handleClose();
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete copy';
+      showToast(msg, 'error', 'Delete Failed');
+    } finally {
+      setDeletingBookId(null);
+    }
+  };
+
+  const handleDeleteAllCopies = async () => {
+    if (role !== 'ADMIN' || !group) return;
+    if (issuedCopies > 0) {
+      showToast(
+        `Cannot delete "${group.name}" while ${issuedCopies} copy/copies are currently issued.`,
+        'error',
+        'Copies Currently Issued'
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        `Delete ALL ${copies.length} copies of "${group.name}" permanently from the database?`
+      )
+    ) {
+      return;
+    }
+    try {
+      setDeletingTitle(true);
+      const res = await bookService.deleteBooksByTitle(group.name);
+      showToast(`Deleted ${res.deletedCount} copy/copies of "${group.name}".`, 'success');
+      await onRefresh();
+      handleClose();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete book title';
+      showToast(msg, 'error', 'Delete Failed');
+    } finally {
+      setDeletingTitle(false);
+    }
   };
 
   const handleQuickReturn = async (book: Book) => {
@@ -982,14 +1043,29 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
                         )}
                       </div>
 
-                      <div className="shrink-0">
+                      <div className="shrink-0 flex items-center gap-1.5">
                         {copy.isAvailable ? (
-                          <button
-                            onClick={() => setIssuingCopy(copy)}
-                            className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-sm"
-                          >
-                            Issue
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCopy(copy, index + 1)}
+                              disabled={deletingBookId === copy.id}
+                              title={`Delete Copy #${index + 1} (ID #${copy.id})`}
+                              className="p-1.5 rounded-lg border border-slate-200 hover:border-rose-300 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 transition disabled:opacity-50"
+                            >
+                              {deletingBookId === copy.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                              )}
+                            </button>
+                            <button
+                              onClick={() => setIssuingCopy(copy)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition shadow-sm"
+                            >
+                              Issue
+                            </button>
+                          </>
                         ) : (
                           <button
                             onClick={() => handleQuickReturn(copy)}
@@ -1049,7 +1125,28 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
             )}
 
             {/* Footer Actions */}
-            <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
+            <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 flex-wrap">
+              {role === 'ADMIN' && copies.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDeleteAllCopies}
+                  disabled={deletingTitle || issuedCopies > 0}
+                  title={
+                    issuedCopies > 0
+                      ? 'Return all issued copies before deleting this title'
+                      : `Delete all ${copies.length} copies of "${group.name}"`
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 hover:border-rose-300 bg-rose-50/70 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition disabled:opacity-40 disabled:cursor-not-allowed mr-auto"
+                >
+                  {deletingTitle ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  Delete All Copies
+                </button>
+              )}
+
               {role === 'ADMIN' && onAddCopy && (
                 <button
                   type="button"

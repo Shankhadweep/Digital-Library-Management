@@ -27,4 +27,12 @@ public interface BorrowRequestRepository extends JpaRepository<BorrowRequest, In
     @Modifying
     @Query("DELETE FROM BorrowRequest r WHERE UPPER(r.status) = UPPER(:status) AND r.requestedAt <= :cutoff")
     int deleteExpiredByStatus(@Param("status") String status, @Param("cutoff") Date cutoff);
+
+    @Modifying
+    @Query("DELETE FROM BorrowRequest r WHERE r.bookId = :bookId AND UPPER(r.status) = 'PENDING'")
+    int deletePendingByBookId(@Param("bookId") Integer bookId);
+
+    @Modifying
+    @Query("DELETE FROM BorrowRequest r WHERE LOWER(TRIM(r.bookName)) = LOWER(TRIM(:bookName)) AND UPPER(r.status) = 'PENDING'")
+    int deletePendingByBookName(@Param("bookName") String bookName);
 }

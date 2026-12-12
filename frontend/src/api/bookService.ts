@@ -82,4 +82,17 @@ export const bookService = {
     const response = await apiClient.post<Book[]>('/books/bulk', payload);
     return response.data;
   },
+
+  // DELETE /books/{bookId} (Admin only)
+  deleteBook: async (bookId: number): Promise<void> => {
+    await apiClient.delete(`/books/${bookId}`);
+  },
+
+  // DELETE /books/by-title?name={name} (Admin only)
+  deleteBooksByTitle: async (name: string): Promise<{ deletedCount: number }> => {
+    const response = await apiClient.delete<{ deletedCount: number }>('/books/by-title', {
+      params: { name },
+    });
+    return response.data;
+  },
 };
