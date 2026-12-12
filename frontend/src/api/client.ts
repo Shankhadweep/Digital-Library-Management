@@ -2,7 +2,7 @@ import axios, { AxiosError } from 'axios';
 
 // Base URL is configurable via the .env file (VITE_API_BASE_URL).
 // When empty, Axios makes requests relative to the current host (leveraging the Vite dev server proxy).
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,

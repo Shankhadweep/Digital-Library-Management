@@ -1,5 +1,5 @@
 import { Book, Student } from '../types';
-import { apiClient } from './client';
+import { apiClient, API_BASE_URL } from './client';
 
 export interface BorrowRequest {
   id: string;
@@ -415,7 +415,7 @@ if (typeof window !== 'undefined') {
   const initSseStream = () => {
     if (!('EventSource' in window)) return;
     try {
-      const sse = new EventSource('/borrow-requests/stream');
+      const sse = new EventSource(`${API_BASE_URL}/borrow-requests/stream`);
       sse.addEventListener('REQUEST_UPDATE', () => {
         borrowRequestStore.syncWithBackend();
       });
