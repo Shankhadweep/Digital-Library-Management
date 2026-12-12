@@ -8,7 +8,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Safely relaxes legacy unique / NOT NULL constraints on author.email
@@ -28,22 +27,27 @@ public class SchemaMigrationRunner implements CommandLineRunner {
     @Override
     public void run(String... args) {
         try {
-            List<Map<String, Object>> uniqueIndexes = jdbcTemplate.queryForList(
-                    "SHOW INDEX FROM author WHERE Column_name = 'email' AND Non_unique = 0"
+            List<String> uniqueIndexes = jdbcTemplate.queryForList(
+                    "SELECT DISTINCT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS " +
+                    "WHERE TABLE_SCHEMA = DATABASE() " +
+                    "AND LOWER(TABLE_NAME) = 'author' " +
+                    "AND LOWER(COLUMN_NAME) = 'email' " +
+                    "AND NON_UNIQUE = 0 " +
+                    "AND UPPER(INDEX_NAME) <> 'PRIMARY'",
+                    String.class
             );
-            for (Map<String, Object> idx : uniqueIndexes) {
-                Object keyNameObj = idx.get("Key_name");
-                if (keyNameObj != null) {
-                    String keyName = keyNameObj.toString();
-                    if (!"PRIMARY".equalsIgnoreCase(keyName) && keyName.matches("[A-Za-z0-9_]+")) {
-                        jdbcTemplate.execute("ALTER TABLE author DROP INDEX `" + keyName + "`");
-                        logger.info("Dropped legacy unique index '{}' on author.email", keyName);
-                    }
+
+            for (String indexName : uniqueIndexes) {
+                if (indexName != null && indexName.matches("[A-Za-z0-9_]+")) {
+                    jdbcTemplate.execute("ALTER TABLE author DROP INDEX `" + indexName + "`");
+                    logger.info("Dropped legacy unique index '{}' on author.email", indexName);
                 }
             }
+
             jdbcTemplate.execute("ALTER TABLE author MODIFY COLUMN email VARCHAR(255) NULL");
+            logger.info("Verified author.email column allows NULL and non-unique values.");
         } catch (Exception ex) {
-            logger.debug("Skipping author.email schema migration check: {}", ex.getMessage());
+            logger.warn("Author schema migration notice: {}", ex.getMessage());
         }
     }
 }
