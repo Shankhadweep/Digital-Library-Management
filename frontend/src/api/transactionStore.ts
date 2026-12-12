@@ -1,7 +1,12 @@
 import { Transaction, ListTransactionFilter, Book, Student } from '../types';
 import { bookService } from './bookService';
 
-const STORAGE_KEY = 'lib_transactions_history_v3';
+const STORAGE_KEY = 'lib_transactions_history_v4';
+const LEGACY_KEYS = [
+  'lib_transactions_history',
+  'lib_transactions_history_v2',
+  'lib_transactions_history_v3',
+];
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -40,29 +45,26 @@ export const transactionStore = {
     };
   },
 
-  // Clear all transactions completely from store
+  // Clear all transactions completely from current tab store
   clearAll: () => {
     try {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem('lib_transactions_history');
-      localStorage.removeItem('lib_transactions_history_v2');
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
+      sessionStorage.removeItem(STORAGE_KEY);
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify([]));
       notifyListeners();
     } catch {
       // Ignored
     }
   },
 
-  // Get all recorded transactions from storage
+  // Get all recorded transactions from current tab session storage
   getAll: (): Transaction[] => {
     try {
-      // Purge legacy keys if present
-      localStorage.removeItem('lib_transactions_history');
-      localStorage.removeItem('lib_transactions_history_v2');
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
 
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = sessionStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_TRANSACTIONS));
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_TRANSACTIONS));
         return [];
       }
       const parsed: Transaction[] = JSON.parse(raw);
@@ -114,7 +116,7 @@ export const transactionStore = {
     };
 
     const updated = [newTxn, ...all.filter((t) => t.externalTxnId !== newTxn.externalTxnId)];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
     notifyListeners();
     return newTxn;
   },
@@ -126,7 +128,12 @@ export const transactionStore = {
     // Also sync with active issued books in case any external changes occurred
     try {
       const liveBooks = await bookService.getAllBooks();
-      const activeIssued = liveBooks.filter((b) => !b.isAvailable && b.student);
+      const activeIssued = liveBooks.filter(
+        (b) =>
+          !b.isAvailable &&
+          b.student &&
+          (!filter?.studentId || b.student.id === filter.studentId)
+      );
       const existingBookIds = new Set(
         list
           .filter((t) => t.transactionType === 'ISSUE' && t.book)

@@ -20,7 +20,7 @@ public class Author {
     private Integer id;
     private String name;
 
-    @Column(unique = true, nullable = false)
+    @Column(nullable = true)
     private String email;
 
     private String country;

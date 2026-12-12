@@ -31,7 +31,7 @@ export type TransactionStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
 export interface Author {
   id: number;
   name: string;
-  email: string;
+  email?: string | null;
   country?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -78,7 +78,7 @@ export interface CreateBookPayload {
   genre: Genre;
   isAvailable?: boolean;
   authorName: string;
-  authorEmail: string;
+  authorEmail?: string;
   authorCountry?: string;
 }
 

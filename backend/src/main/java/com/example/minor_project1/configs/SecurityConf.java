@@ -45,10 +45,12 @@ public class SecurityConf {
                         (auth) -> auth
                                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                                 .requestMatchers("/error", "/error/**").permitAll()
+                                .requestMatchers(HttpMethod.GET, "/auth/me").authenticated()
                                 .requestMatchers(HttpMethod.GET, "/students/departments").permitAll()
                                 .requestMatchers(HttpMethod.POST, "/students", "/students/**").permitAll()     // Anyone can create a student
+                                .requestMatchers(HttpMethod.GET, "/students/all").hasAuthority("ADMIN")        // Student directory is Admin-only
                                 .requestMatchers(HttpMethod.GET, "/students/details", "/students/details/**").hasAuthority("STUDENT")  // Student can see their own details
-                                .requestMatchers(HttpMethod.GET, "/students", "/students/**").hasAnyAuthority("STUDENT", "ADMIN") // Both can see student details
+                                .requestMatchers(HttpMethod.GET, "/students", "/students/**").hasAnyAuthority("STUDENT", "ADMIN") // Ownership checked in controller
                                 .requestMatchers("/students", "/students/**").hasAuthority("STUDENT")
                                 .requestMatchers(HttpMethod.GET, "/books", "/books/**").permitAll()  // Both authenticated users and visitors can browse books and switch categories
                                 .requestMatchers("/books", "/books/**").hasAuthority("ADMIN")   // Only admin can add, update, delete books
@@ -57,6 +59,7 @@ public class SecurityConf {
                                 .requestMatchers(HttpMethod.POST, "/transactions/return", "/transactions/return/**").hasAnyAuthority("STUDENT", "ADMIN")  // Both student and admin can return books
                                 .requestMatchers("/transactions", "/transactions/**").hasAnyAuthority("STUDENT", "ADMIN")
                                 .requestMatchers(HttpMethod.GET, "/borrow-requests/stream").permitAll()
+                                .requestMatchers(HttpMethod.POST, "/borrow-requests/*/approve", "/borrow-requests/*/reject").hasAuthority("ADMIN")
                                 .requestMatchers("/borrow-requests", "/borrow-requests/**").hasAnyAuthority("STUDENT", "ADMIN")
                                 .requestMatchers(HttpMethod.POST, "/admin", "/admin/**").hasAuthority("ADMIN")
                                 .anyRequest().authenticated()

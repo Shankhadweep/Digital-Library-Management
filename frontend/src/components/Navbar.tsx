@@ -46,18 +46,24 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, [isAuthenticated]);
 
   useEffect(() => {
+    if (!isAuthenticated || role === 'GUEST') {
+      setPendingRequestsCount(0);
+      return;
+    }
     const updateCount = () => {
       setPendingRequestsCount(borrowRequestStore.getPending().length);
     };
     updateCount();
     const unsub = borrowRequestStore.subscribe(updateCount);
     window.addEventListener('borrow-requests-updated', updateCount);
-    borrowRequestStore.syncWithBackend().then(updateCount);
+    if (role === 'ADMIN') {
+      borrowRequestStore.syncWithBackend().then(updateCount);
+    }
     return () => {
       unsub();
       window.removeEventListener('borrow-requests-updated', updateCount);
     };
-  }, []);
+  }, [isAuthenticated, role, username]);
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">

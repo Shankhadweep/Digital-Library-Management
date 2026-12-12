@@ -11,12 +11,27 @@ public class AuthorService {
     @Autowired
     AuthorRepository authorRepository;
 
+    /**
+     * Resolves an existing author only when both name and optional email match,
+     * ensuring different authors sharing an email never overwrite each other's name.
+     */
     public Author getOrCreate(Author author) {
-        Author authorFromDB = this.authorRepository.findByEmail(author.getEmail());
-        if(authorFromDB == null) {
+        String cleanName = author.getName() != null ? author.getName().trim() : "";
+        String cleanEmail = (author.getEmail() != null && !author.getEmail().trim().isEmpty())
+                ? author.getEmail().trim()
+                : null;
+
+        author.setName(cleanName);
+        author.setEmail(cleanEmail);
+
+        Author authorFromDB = (cleanEmail != null)
+                ? this.authorRepository.findFirstByNameIgnoreCaseAndEmailIgnoreCase(cleanName, cleanEmail)
+                : this.authorRepository.findFirstByNameIgnoreCaseAndEmailIsNull(cleanName);
+
+        if (authorFromDB == null) {
             return this.authorRepository.save(author);
         }
-        
+
         return authorFromDB;
     }
 }

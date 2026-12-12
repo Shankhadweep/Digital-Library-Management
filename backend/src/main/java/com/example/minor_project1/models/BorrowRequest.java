@@ -47,4 +47,12 @@ public class BorrowRequest {
 
     @UpdateTimestamp
     private Date updatedAt;
+
+    @Transient
+    public Date getExpiresAt() {
+        if (this.requestedAt == null || !"PENDING".equalsIgnoreCase(this.status)) {
+            return null;
+        }
+        return new Date(this.requestedAt.getTime() + 24L * 60 * 60 * 1000);
+    }
 }

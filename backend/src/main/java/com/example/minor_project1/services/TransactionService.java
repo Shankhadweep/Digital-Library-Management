@@ -235,4 +235,8 @@ public class TransactionService {
     public List<Transaction> findAll() {
         return this.transactionRepository.findAll();
     }
+
+    public List<Transaction> findByStudentId(Integer studentId) {
+        return this.transactionRepository.findByStudentIdOrderByIdDesc(studentId);
+    }
 }

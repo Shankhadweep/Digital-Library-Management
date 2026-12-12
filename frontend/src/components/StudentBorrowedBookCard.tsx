@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Book } from '../types';
+import { BookCoverPreview } from './BookCoverPreview';
 import { 
   BookOpen, 
   User, 
@@ -108,14 +109,21 @@ export const StudentBorrowedBookCard: React.FC<StudentBorrowedBookCardProps> = (
           )}
         </div>
 
-        {/* Book Title & ID */}
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <h3 className="font-bold text-slate-900 text-base leading-snug line-clamp-2">
-            {book.name}
-          </h3>
-          <span className="font-mono text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded shrink-0">
-            ID: #{book.id}
-          </span>
+        {/* Book Cover, Title & ID */}
+        <div className="flex items-start gap-3 mb-3">
+          <BookCoverPreview
+            title={book.name}
+            author={book.author?.name}
+            size="sm"
+          />
+          <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
+            <h3 className="font-bold text-slate-900 text-base leading-snug line-clamp-2">
+              {book.name}
+            </h3>
+            <span className="font-mono text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded shrink-0">
+              ID: #{book.id}
+            </span>
+          </div>
         </div>
 
         {/* Author Details */}

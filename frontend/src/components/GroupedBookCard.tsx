@@ -2,6 +2,7 @@ import React from 'react';
 import { Book } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { borrowRequestStore } from '../api/borrowRequestStore';
+import { BookCoverPreview } from './BookCoverPreview';
 import {
   User,
   Mail,
@@ -113,10 +114,17 @@ export const GroupedBookCard: React.FC<GroupedBookCardProps> = ({
           </div>
         </div>
 
-        {/* Title */}
-        <h3 className="font-bold text-slate-900 text-base leading-snug line-clamp-2 mb-2 group-hover:text-emerald-700 transition">
-          {group.name}
-        </h3>
+        {/* Cover & Title */}
+        <div className="flex items-start gap-3 mb-3">
+          <BookCoverPreview
+            title={group.name}
+            author={group.author?.name}
+            size="sm"
+          />
+          <h3 className="font-bold text-slate-900 text-base leading-snug line-clamp-2 group-hover:text-emerald-700 transition">
+            {group.name}
+          </h3>
+        </div>
 
         {/* Author Details */}
         <div className="space-y-1.5 text-xs text-slate-600 mb-4 bg-slate-50/70 p-3 rounded-xl border border-slate-100">

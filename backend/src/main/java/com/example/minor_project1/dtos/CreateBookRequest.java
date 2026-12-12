@@ -24,7 +24,6 @@ public class CreateBookRequest {
     @NotBlank(message = "Author name is required")
     private String authorName;
 
-    @NotBlank(message = "Author email is required")
     @Email(message = "Valid author email is required")
     private String authorEmail;
 
@@ -35,6 +34,10 @@ public class CreateBookRequest {
                 ? this.genre.trim().toUpperCase().replace(' ', '_')
                 : "GENERAL";
 
+        String cleanEmail = (this.authorEmail != null && !this.authorEmail.trim().isEmpty())
+                ? this.authorEmail.trim()
+                : null;
+
         return Book.builder()
                 .name(this.name != null ? this.name.trim() : "")
                 .genre(cleanGenre)
@@ -43,7 +46,7 @@ public class CreateBookRequest {
                 .author(
                         Author.builder()
                                 .name(this.authorName != null ? this.authorName.trim() : "")
-                                .email(this.authorEmail != null ? this.authorEmail.trim() : "")
+                                .email(cleanEmail)
                                 .country(this.authorCountry != null ? this.authorCountry.trim() : "")
                                 .build()
                 )

@@ -31,7 +31,7 @@ interface StudentProfileModalProps {
 }
 
 export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({ isOpen, onClose }) => {
-  const { studentProfile, studentId, role, username } = useAuth();
+  const { studentProfile, studentId, role } = useAuth();
   const { showToast } = useToast();
 
   const [currentProfile, setCurrentProfile] = useState<Student | null>(studentProfile);
@@ -86,27 +86,9 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({ isOpen
     try {
       setLoading(true);
       if (role === 'STUDENT') {
-        try {
-          const profile = await studentService.getCurrentStudentDetails();
-          if (profile) {
-            setCurrentProfile(profile);
-            return;
-          }
-        } catch {
-          // Fallback below
-        }
-
-        const allStudents = await studentService.getAllStudents();
-        const uLower = username ? username.toLowerCase() : '';
-        const matched = allStudents.find(
-          (s) =>
-            (studentId && s.id === studentId) ||
-            (s.email && s.email.toLowerCase().includes(uLower)) ||
-            (s.rollNumber && s.rollNumber.toLowerCase() === uLower) ||
-            (s.name && s.name.toLowerCase() === uLower)
-        );
-        if (matched) {
-          setCurrentProfile(matched);
+        const profile = await studentService.getCurrentStudentDetails();
+        if (profile) {
+          setCurrentProfile(profile);
         } else if (studentProfile) {
           setCurrentProfile(studentProfile);
         }
@@ -123,7 +105,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({ isOpen
     } finally {
       setLoading(false);
     }
-  }, [role, username, studentId, studentProfile, searchId, showToast]);
+  }, [role, studentProfile, searchId, showToast]);
 
   useEffect(() => {
     if (isOpen) {

@@ -76,6 +76,30 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
     const loadData = async () => {
       try {
         setLoadingStudents(true);
+
+        if (role === 'STUDENT') {
+          const [selfStudent, bookList] = await Promise.all([
+            studentService.getCurrentStudentDetails().catch(() => studentProfile),
+            bookService.getAllBooks(),
+          ]);
+
+          if (isMounted) {
+            setAllBooks(bookList);
+            if (selfStudent) {
+              setStudents([selfStudent]);
+              setSelectedStudent(selfStudent);
+              if (selfStudent.id) {
+                setTargetStudentId(selfStudent.id.toString());
+              }
+            } else {
+              setStudents([]);
+              setSelectedStudent(null);
+              setTargetStudentId('');
+            }
+          }
+          return;
+        }
+
         const [studentList, bookList] = await Promise.all([
           studentService.getAllStudents(),
           bookService.getAllBooks(),
@@ -85,18 +109,7 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
           setStudents(studentList);
           setAllBooks(bookList);
 
-          if (role === 'STUDENT') {
-            const selfMatch = currentStudentId
-              ? studentList.find((s) => s.id === currentStudentId)
-              : null;
-            const selfStudent = selfMatch || studentProfile;
-            if (selfStudent) {
-              setSelectedStudent(selfStudent);
-            }
-            if (currentStudentId) {
-              setTargetStudentId(currentStudentId.toString());
-            }
-          } else if (studentId) {
+          if (studentId) {
             const current = studentList.find((s) => s.id === studentId);
             if (current) {
               setSelectedStudent(current);

@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { borrowRequestStore, BorrowRequest } from '../api/borrowRequestStore';
+import {
+  borrowRequestStore,
+  BorrowRequest,
+  formatRemainingApprovalTime,
+  getRemainingApprovalMs,
+} from '../api/borrowRequestStore';
 import { transactionStore } from '../api/transactionStore';
 import { bookService } from '../api/bookService';
 import { transactionService } from '../api/transactionService';
@@ -40,6 +45,18 @@ export const BorrowRequestsModal: React.FC<BorrowRequestsModalProps> = ({
   const [isLoadingBooks, setIsLoadingBooks] = useState(true);
   const [activeTab, setActiveTab] = useState<'ALL_PENDING' | 'BORROW' | 'RETURN' | 'ALL'>('ALL_PENDING');
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      const currentNow = Date.now();
+      setNow(currentNow);
+      borrowRequestStore.pruneExpired();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
 
   const loadRequests = () => {
     setRequests(borrowRequestStore.getAll());
@@ -497,12 +514,32 @@ export const BorrowRequestsModal: React.FC<BorrowRequestsModalProps> = ({
                         </span>
                       ) : null}
 
-                      {req.status === 'PENDING' && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200 animate-pulse">
-                          <Clock className="w-3 h-3 text-amber-600" />
-                          Pending Approval
-                        </span>
-                      )}
+                      {req.status === 'PENDING' && (() => {
+                        const countdown = formatRemainingApprovalTime(req.requestedAt, now);
+                        const remainingMs = getRemainingApprovalMs(req.requestedAt, now);
+                        const isUrgent = remainingMs > 0 && remainingMs < 60 * 60 * 1000;
+                        return (
+                          <>
+                            {countdown && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-1 rounded-full border ${
+                                  isUrgent
+                                    ? 'text-rose-700 bg-rose-50 border-rose-200'
+                                    : 'text-slate-700 bg-slate-100 border-slate-200'
+                                }`}
+                                title="Pending request automatically deletes after 24 hours"
+                              >
+                                <Clock className="w-3 h-3" />
+                                {countdown}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200 animate-pulse">
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              Pending Approval
+                            </span>
+                          </>
+                        );
+                      })()}
                       {req.status === 'APPROVED' && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600" />

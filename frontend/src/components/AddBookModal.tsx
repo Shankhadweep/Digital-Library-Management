@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { CreateBookPayload, Genre, Book } from '../types';
 import { bookService } from '../api/bookService';
 import { useToast } from '../context/ToastContext';
+import { BookCoverPreview } from './BookCoverPreview';
 import { 
   X, 
   PlusCircle, 
@@ -96,6 +97,20 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
     authorEmail: '',
     authorCountry: '',
   });
+  const [debouncedPreview, setDebouncedPreview] = useState<{ title: string; author: string }>({
+    title: '',
+    author: '',
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedPreview({
+        title: formData.name.trim(),
+        author: formData.authorName.trim(),
+      });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [formData.name, formData.authorName]);
 
   const allGenresList = useMemo(() => {
     const set = new Set<string>(STANDARD_GENRES);
@@ -190,8 +205,14 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       showToast('Please select or enter a genre.', 'error');
       return;
     }
-    if (!formData.name.trim() || !formData.authorName.trim() || !formData.authorEmail.trim()) {
-      showToast('Please fill in all required fields.', 'error');
+    if (!formData.name.trim() || !formData.authorName.trim()) {
+      showToast('Please enter both Book Title and Author Name.', 'error');
+      return;
+    }
+
+    const trimmedEmail = (formData.authorEmail || '').trim();
+    if (trimmedEmail && !trimmedEmail.includes('@')) {
+      showToast('Please enter a valid author email or leave it blank.', 'error');
       return;
     }
 
@@ -199,6 +220,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
       setLoading(true);
       const payload: CreateBookPayload = {
         ...formData,
+        authorEmail: trimmedEmail || undefined,
         genre: chosenGenre,
       };
       const newBook = await bookService.createBook(payload);
@@ -316,9 +338,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
         const errors: string[] = [];
         if (!rawTitle.trim()) errors.push('Title is missing');
         if (!rawAuthor.trim()) errors.push('Author name is missing');
-        if (!rawEmail.trim()) {
-          errors.push('Author email is missing');
-        } else if (!rawEmail.includes('@')) {
+        if (rawEmail.trim() && !rawEmail.includes('@')) {
           errors.push('Invalid author email');
         }
 
@@ -464,26 +484,37 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
         {/* TAB 1: SINGLE BOOK / COPY */}
         {activeTab === 'single' ? (
           <form onSubmit={handleSingleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Book Title <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Clean Code"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-              />
-              {matchingCopies.length > 0 && (
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100">
-                  <Layers className="w-3 h-3 shrink-0" />
-                  <span>
-                    Existing title with <strong>{matchingCopies.length}</strong> {matchingCopies.length === 1 ? 'copy' : 'copies'} found. This submission will register <strong>Copy #{nextCopyNumber}</strong>.
-                  </span>
-                </div>
-              )}
+            <div className="flex items-start gap-3.5">
+              <div className="flex-1 min-w-0">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Book Title <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Clean Code"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                />
+                {matchingCopies.length > 0 && (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100">
+                    <Layers className="w-3 h-3 shrink-0" />
+                    <span>
+                      Existing title with <strong>{matchingCopies.length}</strong> {matchingCopies.length === 1 ? 'copy' : 'copies'} found. This submission will register <strong>Copy #{nextCopyNumber}</strong>.
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="shrink-0 flex flex-col items-center gap-1 pt-0.5" title="Live Open Library Book Cover Preview">
+                <BookCoverPreview
+                  title={debouncedPreview.title}
+                  author={debouncedPreview.author}
+                  size="md"
+                  lazy={false}
+                />
+                <span className="text-[10px] font-medium text-slate-400">Cover Preview</span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -584,13 +615,12 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Author Email <span className="text-rose-500">*</span>
+                    Author Email <span className="text-[11px] font-normal text-slate-400">(Optional)</span>
                   </label>
                   <input
                     type="email"
-                    required
                     placeholder="e.g. unclebob@cleancode.org"
-                    value={formData.authorEmail}
+                    value={formData.authorEmail || ''}
                     onChange={(e) => setFormData({ ...formData, authorEmail: e.target.value })}
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                   />
@@ -743,7 +773,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">
-                          Author: {row.authorName} ({row.authorEmail}) {row.authorCountry ? `• ${row.authorCountry}` : ''}
+                          Author: {row.authorName}{row.authorEmail ? ` (${row.authorEmail})` : ''}{row.authorCountry ? ` • ${row.authorCountry}` : ''}
                         </div>
                         {row.errors.length > 0 && (
                           <div className="text-[10px] text-rose-600 font-medium">

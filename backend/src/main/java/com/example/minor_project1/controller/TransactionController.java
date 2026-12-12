@@ -62,11 +62,22 @@ public class TransactionController {
         return transactionService.findAll();
     }
 
-    @GetMapping("")   // Accessible by the student
-    public List<Transaction> getTransactions(@RequestParam("startDate") Long startDate,
-                                             @RequestParam("endDate") Long endDate){
-        // Fetch the studentId from security context
-        return null;
+    @GetMapping("")   // Accessible by the student (own transactions) or admin (all)
+    public List<Transaction> getTransactions(@RequestParam(value = "startDate", required = false) Long startDate,
+                                             @RequestParam(value = "endDate", required = false) Long endDate){
+        org.springframework.security.core.Authentication authentication =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof com.example.minor_project1.models.User user) {
+            boolean isAdmin = user.getAuthorities().stream()
+                    .anyMatch(a -> "ADMIN".equals(a.getAuthority()));
+            if (isAdmin) {
+                return transactionService.findAll();
+            }
+            if (user.getSourceEntityId() != null) {
+                return transactionService.findByStudentId(user.getSourceEntityId());
+            }
+        }
+        return java.util.Collections.emptyList();
     }
 
 

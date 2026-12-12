@@ -1,5 +1,5 @@
 import { Book, Student } from '../types';
-import { apiClient, API_BASE_URL } from './client';
+import { apiClient, API_BASE_URL, getActiveAuthToken } from './client';
 
 export interface BorrowRequest {
   id: string;
@@ -19,19 +19,65 @@ export interface BorrowRequest {
   fine?: number;
 }
 
-const STORAGE_KEY = 'lib_borrow_requests_v1';
-const SYNC_CHANNEL_NAME = 'lib_borrow_requests_sync_v1';
+export const APPROVAL_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+const STORAGE_KEY = 'lib_borrow_requests_v2';
+const LEGACY_LOCAL_KEY = 'lib_borrow_requests_v1';
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
-// Cross-tab broadcast channel
-const broadcastChannel =
-  typeof window !== 'undefined' && 'BroadcastChannel' in window
-    ? new BroadcastChannel(SYNC_CHANNEL_NAME)
-    : null;
+export const getRemainingApprovalMs = (requestedAt: string, now = Date.now()): number => {
+  const createdMs = new Date(requestedAt).getTime();
+  if (Number.isNaN(createdMs)) return APPROVAL_EXPIRY_MS;
+  return createdMs + APPROVAL_EXPIRY_MS - now;
+};
 
-const notifyListeners = (broadcast = true) => {
+export const isRequestExpired = (req: BorrowRequest, now = Date.now()): boolean => {
+  if (req.status !== 'PENDING') return false;
+  return getRemainingApprovalMs(req.requestedAt, now) <= 0;
+};
+
+export const formatRemainingApprovalTime = (requestedAt: string, now = Date.now()): string | null => {
+  const remainingMs = getRemainingApprovalMs(requestedAt, now);
+  if (remainingMs <= 0) return null;
+
+  const totalSeconds = Math.floor(remainingMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+};
+
+const readStorage = (): BorrowRequest[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    // Clean up legacy shared localStorage key to prevent cross-tab Student/Admin leakage
+    localStorage.removeItem(LEGACY_LOCAL_KEY);
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as BorrowRequest[];
+    return parsed.map((r) => ({
+      ...r,
+      requestType: r.requestType || 'ISSUE',
+    }));
+  } catch {
+    return [];
+  }
+};
+
+const writeStorage = (items: BorrowRequest[]) => {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+const notifyListeners = () => {
   listeners.forEach((listener) => {
     try {
       listener();
@@ -42,13 +88,6 @@ const notifyListeners = (broadcast = true) => {
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('borrow-requests-updated'));
-    if (broadcast && broadcastChannel) {
-      try {
-        broadcastChannel.postMessage({ type: 'UPDATED', timestamp: Date.now() });
-      } catch {
-        // BroadcastChannel fallback
-      }
-    }
   }
 };
 
@@ -61,17 +100,22 @@ export const borrowRequestStore = {
   },
 
   getAll: (): BorrowRequest[] => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as BorrowRequest[];
-      return parsed.map((r) => ({
-        ...r,
-        requestType: r.requestType || 'ISSUE',
-      }));
-    } catch {
-      return [];
+    if (!getActiveAuthToken()) return [];
+    const now = Date.now();
+    return readStorage().filter((r) => !isRequestExpired(r, now));
+  },
+
+  pruneExpired: (): boolean => {
+    if (!getActiveAuthToken()) return false;
+    const now = Date.now();
+    const current = readStorage();
+    const filtered = current.filter((r) => !isRequestExpired(r, now));
+    if (filtered.length !== current.length) {
+      writeStorage(filtered);
+      notifyListeners();
+      return true;
     }
+    return false;
   },
 
   getPending: (): BorrowRequest[] => {
@@ -131,39 +175,43 @@ export const borrowRequestStore = {
       );
   },
 
-  // Sync with backend server
+  // Sync with backend server (strictly skipped for unauthenticated guests)
   syncWithBackend: async (): Promise<BorrowRequest[]> => {
+    if (!getActiveAuthToken()) {
+      return [];
+    }
     try {
       const response = await apiClient.get<any[]>('/borrow-requests');
       if (Array.isArray(response.data)) {
-        const serverRequests: BorrowRequest[] = response.data.map((item) => ({
-          id: item.requestId || (item.id ? String(item.id) : `req-${Date.now()}`),
-          requestType: (item.requestType || 'ISSUE').toUpperCase() as 'ISSUE' | 'RETURN',
-          bookId: item.bookId || 0,
-          bookName: item.bookName || '',
-          bookGenre: item.bookGenre || '',
-          bookAuthor: item.bookAuthor || 'Unknown',
-          studentId: item.studentId || 0,
-          studentName: item.studentName || `Student #${item.studentId}`,
-          studentRollNumber: item.studentRollNumber || `CS-${item.studentId}`,
-          studentDepartment: item.studentDepartment || 'General',
-          status: (item.status || 'PENDING').toUpperCase() as BorrowRequest['status'],
-          requestedAt: item.requestedAt ? new Date(item.requestedAt).toISOString() : new Date().toISOString(),
-          resolvedAt: item.resolvedAt ? new Date(item.resolvedAt).toISOString() : undefined,
-          note: item.note || '',
-          fine: item.fine || 0,
-        }));
+        const now = Date.now();
+        const serverRequests: BorrowRequest[] = response.data
+          .map((item) => ({
+            id: item.requestId || (item.id ? String(item.id) : `req-${Date.now()}`),
+            requestType: (item.requestType || 'ISSUE').toUpperCase() as 'ISSUE' | 'RETURN',
+            bookId: item.bookId || 0,
+            bookName: item.bookName || '',
+            bookGenre: item.bookGenre || '',
+            bookAuthor: item.bookAuthor || 'Unknown',
+            studentId: item.studentId || 0,
+            studentName: item.studentName || `Student #${item.studentId}`,
+            studentRollNumber: item.studentRollNumber || `CS-${item.studentId}`,
+            studentDepartment: item.studentDepartment || 'General',
+            status: (item.status || 'PENDING').toUpperCase() as BorrowRequest['status'],
+            requestedAt: item.requestedAt ? new Date(item.requestedAt).toISOString() : new Date().toISOString(),
+            resolvedAt: item.resolvedAt ? new Date(item.resolvedAt).toISOString() : undefined,
+            note: item.note || '',
+            fine: item.fine || 0,
+          }))
+          .filter((r) => !isRequestExpired(r, now));
 
-        // Merge server requests with local storage
-        const local = borrowRequestStore.getAll();
+        // Keep only very recent local in-flight requests (< 15s) not yet returned by server;
+        // expired or server-deleted requests are never resurrected.
+        const local = readStorage();
         const mergedMap = new Map<string, BorrowRequest>();
-
-        // Server is authoritative
         serverRequests.forEach((r) => mergedMap.set(r.id, r));
-
-        // Keep local requests that might still be in-flight
         local.forEach((r) => {
-          if (!mergedMap.has(r.id)) {
+          const ageMs = now - new Date(r.requestedAt).getTime();
+          if (!mergedMap.has(r.id) && ageMs >= 0 && ageMs < 15_000 && !isRequestExpired(r, now)) {
             mergedMap.set(r.id, r);
           }
         });
@@ -172,16 +220,16 @@ export const borrowRequestStore = {
           (a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
         );
 
-        const prevJson = localStorage.getItem(STORAGE_KEY) || '[]';
+        const prevJson = sessionStorage.getItem(STORAGE_KEY) || '[]';
         const newJson = JSON.stringify(updated);
         if (prevJson !== newJson) {
-          localStorage.setItem(STORAGE_KEY, newJson);
-          notifyListeners(true);
+          writeStorage(updated);
+          notifyListeners();
         }
         return updated;
       }
     } catch {
-      // Backend not reached or offline; fall back to local
+      // Backend not reached or offline; fall back to local tab cache
     }
     return borrowRequestStore.getAll();
   },
@@ -207,10 +255,9 @@ export const borrowRequestStore = {
     };
 
     const updated = [newRequest, ...all];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    writeStorage(updated);
     notifyListeners();
 
-    // Persist to backend server asynchronously
     apiClient
       .post('/borrow-requests', {
         requestId: newRequest.id,
@@ -258,10 +305,9 @@ export const borrowRequestStore = {
     };
 
     const updated = [newRequest, ...all];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    writeStorage(updated);
     notifyListeners();
 
-    // Persist to backend server asynchronously
     apiClient
       .post('/borrow-requests', {
         requestId: newRequest.id,
@@ -306,7 +352,6 @@ export const borrowRequestStore = {
       target.note = note;
     }
 
-    // Auto-reject competing pending requests for this book in local store ONLY if no more free copies remain
     if (target.requestType === 'ISSUE') {
       const approvedTitle = target.bookName?.trim().toLowerCase();
       const nowIso = new Date().toISOString();
@@ -315,10 +360,7 @@ export const borrowRequestStore = {
         if (other.id === target.id || other.status !== 'PENDING' || other.requestType !== 'ISSUE') {
           return;
         }
-
         const sameTitle = approvedTitle && other.bookName?.trim().toLowerCase() === approvedTitle;
-
-        // Auto-reject ONLY when remaining free copies count for this title is zero or exhausted
         if (sameTitle && remainingFreeCopiesCount !== undefined && remainingFreeCopiesCount <= 0) {
           other.status = 'REJECTED';
           other.resolvedAt = nowIso;
@@ -327,10 +369,9 @@ export const borrowRequestStore = {
       });
     }
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    writeStorage(all);
     notifyListeners();
 
-    // Notify backend server and sync updated state
     try {
       await apiClient.post(`/borrow-requests/${encodeURIComponent(requestId)}/approve`);
     } catch (err) {
@@ -349,7 +390,7 @@ export const borrowRequestStore = {
     target.status = 'REJECTED';
     target.resolvedAt = new Date().toISOString();
     if (note) target.note = note;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    writeStorage(all);
     notifyListeners();
 
     try {
@@ -369,7 +410,7 @@ export const borrowRequestStore = {
 
     target.status = 'CANCELLED';
     target.resolvedAt = new Date().toISOString();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    writeStorage(all);
     notifyListeners();
 
     apiClient
@@ -382,11 +423,11 @@ export const borrowRequestStore = {
     return target;
   },
 
-  // Clear all borrow requests completely
+  // Clear all borrow requests in current tab session
   clearAll: () => {
     try {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
+      sessionStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LEGACY_LOCAL_KEY);
       notifyListeners();
     } catch {
       // Ignored
@@ -394,53 +435,42 @@ export const borrowRequestStore = {
   },
 };
 
-// Listen to cross-tab updates via BroadcastChannel
-if (broadcastChannel) {
-  broadcastChannel.onmessage = (event) => {
-    if (event.data?.type === 'UPDATED') {
-      notifyListeners(false);
-    }
-  };
-}
-
-// Listen to storage events from other tabs
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEY) {
-      notifyListeners(false);
-    }
-  });
-
-  // Real-time Server-Sent Events (SSE) push stream: receives instant (<50ms) push notifications
+  // Real-time Server-Sent Events (SSE) push stream across devices/tabs via backend
   const initSseStream = () => {
     if (!('EventSource' in window)) return;
     try {
       const sse = new EventSource(`${API_BASE_URL}/borrow-requests/stream`);
       sse.addEventListener('REQUEST_UPDATE', () => {
-        borrowRequestStore.syncWithBackend();
+        if (getActiveAuthToken()) {
+          borrowRequestStore.syncWithBackend();
+        }
       });
       sse.onerror = () => {
         // EventSource automatically handles reconnection
       };
     } catch {
-      // Fallback to high-frequency polling
+      // Fallback to polling
     }
   };
   initSseStream();
 
-  // Rapid background auto-sync polling (800ms) ensuring sub-second updates across devices
+  // Rapid background auto-sync polling (only when authenticated)
   setInterval(() => {
-    if (!document.hidden) {
+    if (!document.hidden && getActiveAuthToken()) {
+      borrowRequestStore.pruneExpired();
       borrowRequestStore.syncWithBackend();
     }
-  }, 800);
+  }, 1500);
 
   // Sync immediately when the window gains focus or tab becomes visible
   window.addEventListener('focus', () => {
-    borrowRequestStore.syncWithBackend();
+    if (getActiveAuthToken()) {
+      borrowRequestStore.syncWithBackend();
+    }
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
+    if (!document.hidden && getActiveAuthToken()) {
       borrowRequestStore.syncWithBackend();
     }
   });

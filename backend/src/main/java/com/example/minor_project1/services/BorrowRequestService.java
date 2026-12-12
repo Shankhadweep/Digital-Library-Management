@@ -6,13 +6,17 @@ import com.example.minor_project1.repositories.BorrowRequestRepository;
 import jakarta.validation.ValidationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
 public class BorrowRequestService {
+
+    public static final long APPROVAL_EXPIRY_MS = 24L * 60 * 60 * 1000;
 
     @Autowired
     private BorrowRequestRepository borrowRequestRepository;
@@ -23,7 +27,15 @@ public class BorrowRequestService {
     @Autowired
     private BookService bookService;
 
+    @Transactional
+    public int purgeExpiredPendingRequests() {
+        Date cutoff = new Date(System.currentTimeMillis() - APPROVAL_EXPIRY_MS);
+        return borrowRequestRepository.deleteExpiredByStatus("PENDING", cutoff);
+    }
+
+    @Transactional
     public BorrowRequest createRequest(BorrowRequest request) {
+        purgeExpiredPendingRequests();
         if (request.getRequestId() == null || request.getRequestId().trim().isEmpty()) {
             String prefix = "RETURN".equalsIgnoreCase(request.getRequestType()) ? "req-return-" : "req-issue-";
             request.setRequestId(prefix + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 5));
@@ -66,17 +78,23 @@ public class BorrowRequestService {
         return borrowRequestRepository.save(request);
     }
 
+    @Transactional
     public List<BorrowRequest> getAllRequests() {
+        purgeExpiredPendingRequests();
         return borrowRequestRepository.findAllByOrderByRequestedAtDesc();
     }
 
+    @Transactional
     public List<BorrowRequest> getRequestsByStudentId(Integer studentId) {
-        return borrowRequestRepository.findByStudentId(studentId);
+        purgeExpiredPendingRequests();
+        return borrowRequestRepository.findByStudentIdOrderByRequestedAtDesc(studentId);
     }
 
+    @Transactional
     public BorrowRequest approveRequest(String requestId) {
+        purgeExpiredPendingRequests();
         BorrowRequest request = borrowRequestRepository.findByRequestId(requestId)
-                .orElseThrow(() -> new ValidationException("Borrow request not found: " + requestId));
+                .orElseThrow(() -> new ValidationException("Borrow request not found or expired after 24 hours: " + requestId));
 
         if ("APPROVED".equalsIgnoreCase(request.getStatus())) {
             return request;
@@ -218,9 +236,11 @@ public class BorrowRequestService {
         }
     }
 
+    @Transactional
     public BorrowRequest rejectRequest(String requestId, String note) {
+        purgeExpiredPendingRequests();
         BorrowRequest request = borrowRequestRepository.findByRequestId(requestId)
-                .orElseThrow(() -> new ValidationException("Borrow request not found: " + requestId));
+                .orElseThrow(() -> new ValidationException("Borrow request not found or expired after 24 hours: " + requestId));
 
         request.setStatus("REJECTED");
         request.setResolvedAt(new Date());
@@ -228,13 +248,19 @@ public class BorrowRequestService {
         return borrowRequestRepository.save(request);
     }
 
-    public BorrowRequest cancelRequest(String requestId) {
+    @Transactional
+    public BorrowRequest cancelRequest(String requestId, Integer requesterStudentId, boolean isAdmin) {
+        purgeExpiredPendingRequests();
         BorrowRequest request = borrowRequestRepository.findByRequestId(requestId)
-                .orElseThrow(() -> new ValidationException("Borrow request not found: " + requestId));
+                .orElseThrow(() -> new ValidationException("Borrow request not found or expired after 24 hours: " + requestId));
+
+        if (!isAdmin && (requesterStudentId == null || !Objects.equals(request.getStudentId(), requesterStudentId))) {
+            throw new ValidationException("Students can only cancel their own borrow/return requests.");
+        }
 
         request.setStatus("CANCELLED");
         request.setResolvedAt(new Date());
-        request.setNote("Cancelled by student");
+        request.setNote(isAdmin ? "Cancelled by Admin" : "Cancelled by student");
         return borrowRequestRepository.save(request);
     }
 }

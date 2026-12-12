@@ -1,9 +1,17 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { setAuthToken, clearAuthToken, apiClient } from '../api/client';
+import { setAuthToken, clearAuthToken, apiClient, getActiveAuthToken } from '../api/client';
 import { studentService } from '../api/studentService';
+import { borrowRequestStore } from '../api/borrowRequestStore';
+import { transactionStore } from '../api/transactionStore';
 import { Student } from '../types';
 
 export type UserRole = 'ADMIN' | 'STUDENT' | 'GUEST';
+
+interface AuthMeResponse {
+  username: string;
+  role: 'ADMIN' | 'STUDENT';
+  sourceEntityId?: number | null;
+}
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -66,34 +74,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const login = async (user: string, pass: string, userRole: UserRole, customStudentId?: number) => {
+  const login = async (user: string, pass: string, userRole: UserRole) => {
     const trimmedUser = user.trim();
     const trimmedPass = pass.trim();
     const testToken = 'Basic ' + btoa(`${trimmedUser}:${trimmedPass}`);
 
-    // Verify credentials against backend before persisting to state or sessionStorage
+    // Verify credentials AND authoritative backend role via /auth/me
+    let me: AuthMeResponse;
     try {
-      await apiClient.get('/students/all', {
+      const response = await apiClient.get<AuthMeResponse>('/auth/me', {
         headers: {
           Authorization: testToken,
         },
       });
+      me = response.data;
     } catch {
       throw new Error('Invalid username or password. Please verify your credentials.');
     }
 
-    // Credentials verified successfully - store token and clear any previous user state immediately
+    if (userRole !== 'GUEST' && me.role !== userRole) {
+      const expectedMode = me.role === 'ADMIN' ? 'Admin' : 'Student';
+      throw new Error(
+        `This account has ${me.role} privileges. Please select ${expectedMode} mode to sign in.`
+      );
+    }
+
+    // Isolate previous session caches cleanly before switching user/role
+    borrowRequestStore.clearAll();
+    transactionStore.clearAll();
+
+    // Credentials and role verified - store token and authoritative role in tab-scoped sessionStorage
     setAuthToken(trimmedUser, trimmedPass);
-    setUsername(trimmedUser);
-    setRole(userRole);
+    setUsername(me.username || trimmedUser);
+    setRole(me.role);
     setStudentId(null);
     setStudentProfile(null);
     sessionStorage.removeItem('lib_student_id');
     localStorage.removeItem('lib_student_id');
 
-    if (userRole === 'STUDENT') {
+    if (me.role === 'STUDENT') {
+      if (me.sourceEntityId) {
+        setStudentId(me.sourceEntityId);
+        sessionStorage.setItem('lib_student_id', me.sourceEntityId.toString());
+      }
       try {
-        // Fetch details of the currently authenticated student directly with the fresh token
         const profileResponse = await apiClient.get<Student>('/students/details', {
           headers: {
             Authorization: testToken,
@@ -108,38 +132,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
       } catch (err) {
-        console.warn('Could not fetch student details after login, falling back to student list lookup', err);
-        // Fallback: look up in all students by username or rollNumber/name
-        try {
-          const listResponse = await apiClient.get<Student[]>('/students/all', {
-            headers: {
-              Authorization: testToken,
-            },
-          });
-          const studentList = listResponse.data || [];
-          const matchedStudent = studentList.find(
-            (s) =>
-              (s.email && s.email.toLowerCase().includes(trimmedUser.toLowerCase())) ||
-              (s.rollNumber && s.rollNumber.toLowerCase() === trimmedUser.toLowerCase()) ||
-              (s.name && s.name.toLowerCase() === trimmedUser.toLowerCase())
-          );
-          if (matchedStudent) {
-            setStudentProfile(matchedStudent);
-            setStudentId(matchedStudent.id);
-            sessionStorage.setItem('lib_student_id', matchedStudent.id.toString());
-          } else if (customStudentId) {
-            const fallbackProfile = studentList.find((s) => s.id === customStudentId);
-            if (fallbackProfile) {
-              setStudentProfile(fallbackProfile);
-              setStudentId(fallbackProfile.id);
-              sessionStorage.setItem('lib_student_id', fallbackProfile.id.toString());
-            }
-          }
-        } catch {
-          // Ignore fallback errors
-        }
+        console.warn('Could not fetch student details after login', err);
       }
     }
+
+    // Sync requests strictly for the newly authenticated session
+    borrowRequestStore.syncWithBackend();
   };
 
   const loginDemoAdmin = async () => {
@@ -147,21 +145,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginDemoStudent = async () => {
-    await login('alice', 'admin123', 'STUDENT', 1);
+    await login('alice', 'admin123', 'STUDENT');
   };
 
   const logout = () => {
     clearAuthToken();
+    borrowRequestStore.clearAll();
+    transactionStore.clearAll();
     setUsername(null);
     setRoleState('GUEST');
     setStudentId(null);
     setStudentProfile(null);
   };
 
+  // On mount/reload, verify existing tab session against backend authority
   useEffect(() => {
-    if (username && role === 'STUDENT') {
-      fetchStudentProfile();
-    }
+    const token = getActiveAuthToken();
+    if (!token || !username) return;
+
+    apiClient
+      .get<AuthMeResponse>('/auth/me')
+      .then((res) => {
+        const me = res.data;
+        if (me.role !== role) {
+          setRole(me.role);
+        }
+        if (me.role === 'ADMIN') {
+          setStudentId(null);
+          setStudentProfile(null);
+          sessionStorage.removeItem('lib_student_id');
+        } else if (me.role === 'STUDENT') {
+          if (me.sourceEntityId) {
+            setStudentId(me.sourceEntityId);
+            sessionStorage.setItem('lib_student_id', me.sourceEntityId.toString());
+          }
+          fetchStudentProfile();
+        }
+      })
+      .catch(() => {
+        // Token expired or invalid -> reset to clean guest state
+        logout();
+      });
   }, []);
 
   return (

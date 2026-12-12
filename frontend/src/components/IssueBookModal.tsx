@@ -57,6 +57,28 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     const loadData = async () => {
       try {
         setLoadingStudents(true);
+
+        if (role === 'STUDENT') {
+          const [selfStudent, bookList] = await Promise.all([
+            studentService.getCurrentStudentDetails().catch(() => studentProfile),
+            bookService.getAllBooks(),
+          ]);
+
+          if (isMounted) {
+            setAllBooks(bookList);
+            if (selfStudent) {
+              setStudents([selfStudent]);
+              setSelectedStudent(selfStudent);
+              setTargetStudentId(selfStudent.id ? selfStudent.id.toString() : '');
+            } else {
+              setStudents([]);
+              setSelectedStudent(null);
+              setTargetStudentId('');
+            }
+          }
+          return;
+        }
+
         const [studentList, bookList] = await Promise.all([
           studentService.getAllStudents(),
           bookService.getAllBooks(),
@@ -66,38 +88,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
           setStudents(studentList);
           setAllBooks(bookList);
 
-          // If student, lock strictly to logged in student
-          if (role === 'STUDENT') {
-            // First try matching by currentStudentId
-            let selfStudent: Student | null = null;
-            if (currentStudentId) {
-              selfStudent = studentList.find((s) => s.id === currentStudentId) || null;
-            }
-            // If not found by ID, match by logged in username
-            if (!selfStudent && username) {
-              const uLower = username.toLowerCase();
-              selfStudent =
-                studentList.find(
-                  (s) =>
-                    (s.email && s.email.toLowerCase().includes(uLower)) ||
-                    (s.rollNumber && s.rollNumber.toLowerCase() === uLower) ||
-                    (s.name && s.name.toLowerCase() === uLower)
-                ) || null;
-            }
-            // Fall back to studentProfile
-            if (!selfStudent) {
-              selfStudent = studentProfile;
-            }
-
-            if (selfStudent) {
-              setSelectedStudent(selfStudent);
-              setTargetStudentId(selfStudent.id ? selfStudent.id.toString() : '');
-            } else {
-              // Strictly do NOT default to other students (e.g. Alice / studentList[0])
-              setSelectedStudent(null);
-              setTargetStudentId('');
-            }
-          } else if (studentId) {
+          if (studentId) {
             const current = studentList.find((s) => s.id === studentId);
             if (current) {
               setSelectedStudent(current);

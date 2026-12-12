@@ -3,7 +3,12 @@ import { Book, Transaction } from '../types';
 import { bookService } from '../api/bookService';
 import { transactionService } from '../api/transactionService';
 import { transactionStore } from '../api/transactionStore';
-import { borrowRequestStore, BorrowRequest } from '../api/borrowRequestStore';
+import {
+  borrowRequestStore,
+  BorrowRequest,
+  formatRemainingApprovalTime,
+  getRemainingApprovalMs,
+} from '../api/borrowRequestStore';
 import { BookCard } from './BookCard';
 import { GroupedBookCard, BookGroup } from './GroupedBookCard';
 import { CopiesModal } from './CopiesModal';
@@ -50,6 +55,17 @@ export const BookList: React.FC<BookListProps> = ({
   // Student view tab: 'borrowed' (default), 'pending' (requests awaiting admin), 'catalog'
   const [studentTab, setStudentTab] = useState<'borrowed' | 'pending' | 'catalog'>('borrowed');
   const [allRequests, setAllRequests] = useState<BorrowRequest[]>([]);
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (role !== 'STUDENT' || studentTab !== 'pending') return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      borrowRequestStore.pruneExpired();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [role, studentTab]);
 
   // Two separate search filters
   const [titleQuery, setTitleQuery] = useState('');
@@ -952,6 +968,25 @@ export const BookList: React.FC<BookListProps> = ({
                         })}
                       </span>
                     </div>
+
+                    {(() => {
+                      const countdown = formatRemainingApprovalTime(req.requestedAt, now);
+                      const remainingMs = getRemainingApprovalMs(req.requestedAt, now);
+                      const isUrgent = remainingMs > 0 && remainingMs < 60 * 60 * 1000;
+                      if (!countdown) return null;
+                      return (
+                        <div className="flex items-center justify-between text-[11px] pt-1 border-t border-amber-100/70">
+                          <span className="text-slate-500">Auto-deletes in:</span>
+                          <span
+                            className={`font-mono font-bold ${
+                              isUrgent ? 'text-rose-600' : 'text-amber-800'
+                            }`}
+                          >
+                            {countdown}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {isReturn && req.fine !== undefined && req.fine > 0 && (
                       <div className="flex items-center justify-between text-[11px] pt-1 border-t border-rose-100 text-rose-700 font-semibold">

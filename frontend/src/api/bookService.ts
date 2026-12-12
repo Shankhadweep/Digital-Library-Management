@@ -1,6 +1,9 @@
 import { apiClient } from './client';
 import { Book, CreateBookPayload, Genre } from '../types';
 
+const coverCache = new Map<string, string | null>();
+const coverInFlight = new Map<string, Promise<string | null>>();
+
 export const bookService = {
   // GET /books/all
   getAllBooks: async (): Promise<Book[]> => {
@@ -32,6 +35,40 @@ export const bookService = {
       params: { genre },
     });
     return response.data;
+  },
+
+  // GET /books/cover?title=...&author=... (Open Library cached cover URL)
+  getBookCover: async (title: string, author?: string): Promise<string | null> => {
+    const normTitle = (title || '').trim();
+    const normAuthor = (author || '').trim();
+    if (!normTitle) return null;
+
+    const key = `${normTitle.toLowerCase()}||${normAuthor.toLowerCase()}`;
+    if (coverCache.has(key)) {
+      return coverCache.get(key) ?? null;
+    }
+    const existingPromise = coverInFlight.get(key);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const req = apiClient
+      .get<{ coverUrl?: string }>('/books/cover', {
+        params: { title: normTitle, author: normAuthor || undefined },
+      })
+      .then((res) => {
+        const url = res.data?.coverUrl || null;
+        coverCache.set(key, url);
+        coverInFlight.delete(key);
+        return url;
+      })
+      .catch(() => {
+        coverInFlight.delete(key);
+        return null;
+      });
+
+    coverInFlight.set(key, req);
+    return req;
   },
 
   // POST /books (Admin only)

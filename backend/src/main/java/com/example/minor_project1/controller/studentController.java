@@ -33,10 +33,17 @@ public class studentController {
         return studentService.findAll();
     }
 
-    @GetMapping("/{studentId}")                    // Student and libraria both can see the student details
-    public Student getStudentDetails(@PathVariable("studentId") Integer studentId){     // @PathVarisaable is used to extract the value of the template variable from the URI
-
-        return studentService.findById(studentId);   // student service class method to retrieve the student details;
+    @GetMapping("/{studentId}")                    // Admin can view any student; Student can only view their own profile
+    public Student getStudentDetails(@PathVariable("studentId") Integer studentId){
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof User user) {
+            boolean isAdmin = user.getAuthorities().stream()
+                    .anyMatch(a -> "ADMIN".equals(a.getAuthority()));
+            if (!isAdmin && !java.util.Objects.equals(user.getSourceEntityId(), studentId)) {
+                throw new jakarta.validation.ValidationException("Access denied: students can only view their own profile.");
+            }
+        }
+        return studentService.findById(studentId);
     }
 
     @GetMapping("/details")                // Only Student can see their own details because here studentId is not present in the librarian(librarian has a librarianId)
