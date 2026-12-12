@@ -51,7 +51,7 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
   const [loadingBookId, setLoadingBookId] = useState<number | null>(null);
   const [deletingBookId, setDeletingBookId] = useState<number | null>(null);
   const [deletingTitle, setDeletingTitle] = useState(false);
-  const [copies, setCopies] = useState<Book[]>([]);
+  const [copies, setCopies] = useState<Book[]>(() => group?.copies || []);
 
   // Inline Issuance State
   const [issuingCopy, setIssuingCopy] = useState<Book | null>(null);
@@ -159,6 +159,15 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
     if (isNaN(sId) || sId <= 0) return [];
     return allBooks.filter((b) => b.student?.id === sId && !b.isAvailable);
   }, [allBooks, targetStudentId]);
+
+  // Single copy per title check (must stay above early return to satisfy Rules of Hooks)
+  const alreadyHasThisTitle = useMemo(() => {
+    if (!group || !targetStudentId) return false;
+    const targetTitle = group.name.trim().toLowerCase();
+    return studentIssuedBooks.some(
+      (b) => b.name && b.name.trim().toLowerCase() === targetTitle
+    );
+  }, [studentIssuedBooks, group, targetStudentId]);
 
   if (!isOpen || !group) return null;
 
@@ -329,15 +338,6 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
   };
 
   const isLimitReached = studentIssuedBooks.length >= 3;
-
-  // Single copy per title check
-  const alreadyHasThisTitle = useMemo(() => {
-    if (!group || !targetStudentId) return false;
-    const targetTitle = group.name.trim().toLowerCase();
-    return studentIssuedBooks.some(
-      (b) => b.name && b.name.trim().toLowerCase() === targetTitle
-    );
-  }, [studentIssuedBooks, group, targetStudentId]);
 
   const borrowerDisplayName = selectedStudent
     ? selectedStudent.name
