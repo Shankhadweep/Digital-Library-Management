@@ -121,7 +121,17 @@ export const transactionStore = {
 
     const run = async (): Promise<Transaction[]> => {
       try {
-        const serverTxns = await transactionService.getTransactions();
+        let serverTxns = await transactionService.getTransactions();
+        if (
+          serverTxns.length === 0 &&
+          typeof window !== 'undefined' &&
+          sessionStorage.getItem('lib_user_role') === 'ADMIN'
+        ) {
+          const allTxns = await transactionService.getAllTransactions();
+          if (allTxns.length > 0) {
+            serverTxns = allTxns;
+          }
+        }
         const local = transactionStore.getAll();
         const byKey = new Map<string, Transaction>();
 
