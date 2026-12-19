@@ -233,7 +233,7 @@ public class TransactionService {
     }
 
     public List<Transaction> findAll() {
-        return this.transactionRepository.findAll();
+        return this.transactionRepository.findAllByOrderByIdDesc();
     }
 
     public List<Transaction> findByStudentId(Integer studentId) {

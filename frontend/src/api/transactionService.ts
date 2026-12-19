@@ -1,8 +1,8 @@
 import { apiClient } from './client';
-import { ListTransactionFilter, Transaction } from '../types';
+import { Transaction } from '../types';
 
 export const transactionService = {
-  // POST /transactions/issue?student-id={studentId}&book-id={bookId} (Student authority)
+  // POST /transactions/issue?student-id={studentId}&book-id={bookId}
   issueBook: async (studentId: number, bookId: number): Promise<string> => {
     const response = await apiClient.post<string>('/transactions/issue', null, {
       params: {
@@ -24,7 +24,7 @@ export const transactionService = {
     return response.data;
   },
 
-  // POST /transactions/return?student-id={studentId}&book-id={bookId} (Student authority)
+  // POST /transactions/return?student-id={studentId}&book-id={bookId}
   returnBook: async (studentId: number, bookId: number): Promise<string> => {
     const response = await apiClient.post<string>('/transactions/return', null, {
       params: {
@@ -35,23 +35,23 @@ export const transactionService = {
     return response.data;
   },
 
-  // GET /transactions/all (Admin authority - note: returns empty array or null from backend stub)
-  getAllTransactions: async (filter?: ListTransactionFilter): Promise<Transaction[]> => {
+  // GET /transactions (Returns all transactions for ADMIN, or own transactions for STUDENT)
+  getTransactions: async (): Promise<Transaction[]> => {
+    const response = await apiClient.get<Transaction[]>('/transactions');
+    return Array.isArray(response.data) ? response.data : [];
+  },
+
+  // GET /transactions/all (Admin authority)
+  getAllTransactions: async (): Promise<Transaction[]> => {
     try {
-      // Backend expects @RequestBody ListTransactionDTO on GET endpoint.
-      // Some browsers strip bodies on GET, so we send it via config.data
-      const response = await apiClient.request<Transaction[]>({
-        url: '/transactions/all',
-        method: 'GET',
-        data: filter || {},
-      });
-      return response.data || [];
+      const response = await apiClient.get<Transaction[]>('/transactions/all');
+      return Array.isArray(response.data) ? response.data : [];
     } catch {
       return [];
     }
   },
 
-  // GET /transactions?startDate={start}&endDate={end} (Student authority)
+  // GET /transactions?startDate={start}&endDate={end}
   getStudentTransactions: async (startDate: number, endDate: number): Promise<Transaction[]> => {
     try {
       const response = await apiClient.get<Transaction[]>('/transactions', {
@@ -60,7 +60,7 @@ export const transactionService = {
           endDate,
         },
       });
-      return response.data || [];
+      return Array.isArray(response.data) ? response.data : [];
     } catch {
       return [];
     }

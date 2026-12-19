@@ -17,6 +17,8 @@ public interface TransactionRepository extends JpaRepository<Transaction, Intege
 
     List<Transaction> findByStudentIdOrderByIdDesc(Integer studentId);
 
+    List<Transaction> findAllByOrderByIdDesc();
+
     @Modifying
     @Query("UPDATE Transaction t SET t.book = null WHERE t.book.id = :bookId")
     int unlinkBookByBookId(@Param("bookId") Integer bookId);

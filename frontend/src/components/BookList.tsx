@@ -121,6 +121,9 @@ export const BookList: React.FC<BookListProps> = ({
 
     syncTxns();
     syncReqs();
+    if (isAuthenticated && role !== 'GUEST') {
+      transactionStore.syncWithBackend().then(setTransactions).catch(() => {});
+    }
 
     const unsubTxns = transactionStore.subscribe(handleRemoteChange);
     const unsubReqs = borrowRequestStore.subscribe(handleRemoteChange);
@@ -133,7 +136,7 @@ export const BookList: React.FC<BookListProps> = ({
       window.removeEventListener('borrow-requests-updated', handleRemoteChange);
       window.removeEventListener('transactions-updated', handleRemoteChange);
     };
-  }, [fetchBooks]);
+  }, [fetchBooks, isAuthenticated, role]);
 
   // Whenever user signs in, logs out, or switches role/account, reset view to the usual home page
   useEffect(() => {

@@ -47,13 +47,14 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({ isOpen
   // Sync books, transactions, and requests
   const syncData = useCallback(async () => {
     try {
-      const [booksData, reqsData] = await Promise.all([
+      const [booksData, reqsData, txnsData] = await Promise.all([
         bookService.getAllBooks().catch(() => []),
         borrowRequestStore.syncWithBackend().catch(() => borrowRequestStore.getAll()),
+        transactionStore.syncWithBackend().catch(() => transactionStore.getAll()),
       ]);
       setAllBooks(booksData);
       setAllRequests(reqsData);
-      setAllTransactions(transactionStore.getAll());
+      setAllTransactions(txnsData);
     } catch {
       // Ignored
     }

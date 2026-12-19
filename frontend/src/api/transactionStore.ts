@@ -1,5 +1,7 @@
 import { Transaction, ListTransactionFilter, Book, Student } from '../types';
 import { bookService } from './bookService';
+import { transactionService } from './transactionService';
+import { getActiveAuthToken } from './client';
 
 const STORAGE_KEY = 'lib_transactions_history_v4';
 const LEGACY_KEYS = [
@@ -10,6 +12,7 @@ const LEGACY_KEYS = [
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
+let inFlightSync: Promise<Transaction[]> | null = null;
 
 const notifyListeners = () => {
   listeners.forEach((listener) => {
@@ -24,20 +27,16 @@ const notifyListeners = () => {
   }
 };
 
-// Clean start: all historical transactions removed from database and store
-const SEED_TRANSACTIONS: Transaction[] = [];
-
-// Single sort: Reverse order as executed by admin (latest action done by admin at the top)
 export const sortTransactions = (items: Transaction[]): Transaction[] => {
   return [...items].sort((a, b) => {
     const timeA = new Date(a.createdAt || 0).getTime() || (a.id || 0);
     const timeB = new Date(b.createdAt || 0).getTime() || (b.id || 0);
-    return timeB - timeA;
+    if (timeB !== timeA) return timeB - timeA;
+    return (b.id || 0) - (a.id || 0);
   });
 };
 
 export const transactionStore = {
-  // Subscribe to real-time transaction updates
   subscribe: (listener: Listener) => {
     listeners.add(listener);
     return () => {
@@ -45,7 +44,6 @@ export const transactionStore = {
     };
   },
 
-  // Clear all transactions completely from current tab store
   clearAll: () => {
     try {
       sessionStorage.removeItem(STORAGE_KEY);
@@ -57,24 +55,19 @@ export const transactionStore = {
     }
   },
 
-  // Get all recorded transactions from current tab session storage
   getAll: (): Transaction[] => {
+    if (!getActiveAuthToken()) return [];
     try {
       LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
-
       const raw = sessionStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(SEED_TRANSACTIONS));
-        return [];
-      }
+      if (!raw) return [];
       const parsed: Transaction[] = JSON.parse(raw);
-      return parsed;
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   },
 
-  // Record a new issue or return transaction and notify all listeners immediately
   record: (
     type: 'ISSUE' | 'RETURN',
     externalTxnId: string,
@@ -121,11 +114,60 @@ export const transactionStore = {
     return newTxn;
   },
 
+  // Sync authoritative transaction history from backend (/transactions)
+  syncWithBackend: async (): Promise<Transaction[]> => {
+    if (!getActiveAuthToken()) return [];
+    if (inFlightSync) return inFlightSync;
+
+    const run = async (): Promise<Transaction[]> => {
+      try {
+        const serverTxns = await transactionService.getTransactions();
+        const local = transactionStore.getAll();
+        const byKey = new Map<string, Transaction>();
+
+        const keyOf = (t: Transaction) =>
+          t.externalTxnId || (t.id ? `id-${t.id}` : `${t.transactionType}-${t.book?.id}-${t.student?.id}`);
+
+        // Authoritative backend records first
+        serverTxns.forEach((t) => {
+          byKey.set(keyOf(t), t);
+        });
+
+        // Retain only very recent (< 15s) optimistic local transactions not yet returned by backend
+        const now = Date.now();
+        local.forEach((t) => {
+          const k = keyOf(t);
+          if (byKey.has(k) || k.startsWith('auto-issued-')) return;
+          const ageMs = now - new Date(t.createdAt || 0).getTime();
+          if (ageMs >= 0 && ageMs < 15_000) {
+            byKey.set(k, t);
+          }
+        });
+
+        const merged = sortTransactions(Array.from(byKey.values()));
+        const prevJson = sessionStorage.getItem(STORAGE_KEY) || '[]';
+        const nextJson = JSON.stringify(merged);
+        if (prevJson !== nextJson) {
+          sessionStorage.setItem(STORAGE_KEY, nextJson);
+          notifyListeners();
+        }
+        return merged;
+      } catch {
+        return transactionStore.getAll();
+      } finally {
+        inFlightSync = null;
+      }
+    };
+
+    inFlightSync = run();
+    return inFlightSync;
+  },
+
   // Query transactions with filter criteria
   query: async (filter?: ListTransactionFilter): Promise<Transaction[]> => {
-    let list = transactionStore.getAll();
+    let list = await transactionStore.syncWithBackend();
 
-    // Also sync with active issued books in case any external changes occurred
+    // Fallback: ensure any actively issued book without a persisted transaction row still shows up
     try {
       const liveBooks = await bookService.getAllBooks();
       const activeIssued = liveBooks.filter(
@@ -134,22 +176,23 @@ export const transactionStore = {
           b.student &&
           (!filter?.studentId || b.student.id === filter.studentId)
       );
-      const existingBookIds = new Set(
+      const existingIssuePairs = new Set(
         list
-          .filter((t) => t.transactionType === 'ISSUE' && t.book)
-          .map((t) => t.book?.id)
+          .filter((t) => t.transactionType === 'ISSUE' && t.book?.id && t.student?.id)
+          .map((t) => `${t.book?.id}-${t.student?.id}`)
       );
 
       let newlyAdded = false;
       for (const b of activeIssued) {
-        if (!existingBookIds.has(b.id) && b.student) {
+        const pairKey = b.student ? `${b.id}-${b.student.id}` : '';
+        if (b.student && !existingIssuePairs.has(pairKey)) {
           const autoTxn = transactionStore.record(
             'ISSUE',
             `auto-issued-${b.id}-${b.student.id}`,
             b.student,
             b
           );
-          list.push(autoTxn);
+          list = [autoTxn, ...list];
           newlyAdded = true;
         }
       }
@@ -157,7 +200,7 @@ export const transactionStore = {
         notifyListeners();
       }
     } catch {
-      // Fallback to cached list
+      // Fallback to synced list
     }
 
     if (filter) {
@@ -175,7 +218,6 @@ export const transactionStore = {
       }
     }
 
-    // Sort in reverse order: latest action by admin at the top
     return sortTransactions(list);
   },
 };

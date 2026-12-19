@@ -136,8 +136,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // Sync requests strictly for the newly authenticated session
+    // Sync requests and transactions strictly for the newly authenticated session
     borrowRequestStore.syncWithBackend();
+    transactionStore.syncWithBackend();
   };
 
   const loginDemoAdmin = async () => {
@@ -181,6 +182,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           fetchStudentProfile();
         }
+        borrowRequestStore.syncWithBackend();
+        transactionStore.syncWithBackend();
       })
       .catch(() => {
         // Token expired or invalid -> reset to clean guest state
