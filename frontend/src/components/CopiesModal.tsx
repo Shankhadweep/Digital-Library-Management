@@ -70,10 +70,23 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
   }, [group?.copies]);
 
   const currentStudentId = studentId || studentProfile?.id;
+  const effectiveStudentId =
+    role === 'STUDENT'
+      ? targetStudentId || (currentStudentId ? currentStudentId.toString() : '')
+      : targetStudentId;
 
   // Load registered students & all books when entering the issue view
   useEffect(() => {
     if (!issuingCopy) return;
+
+    if (role === 'STUDENT') {
+      if (studentProfile) {
+        setSelectedStudent(studentProfile);
+      }
+      if (currentStudentId) {
+        setTargetStudentId(currentStudentId.toString());
+      }
+    }
 
     let isMounted = true;
     const loadData = async () => {
@@ -83,17 +96,21 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
         if (role === 'STUDENT') {
           const [selfStudent, bookList] = await Promise.all([
             studentService.getCurrentStudentDetails().catch(() => studentProfile),
-            bookService.getAllBooks(),
+            bookService.getAllBooks().catch(() => []),
           ]);
 
           if (isMounted) {
             setAllBooks(bookList);
-            if (selfStudent) {
-              setStudents([selfStudent]);
-              setSelectedStudent(selfStudent);
-              if (selfStudent.id) {
-                setTargetStudentId(selfStudent.id.toString());
+            const resolved = selfStudent || studentProfile;
+            if (resolved) {
+              setStudents([resolved]);
+              setSelectedStudent(resolved);
+              const resolvedId = resolved.id || currentStudentId;
+              if (resolvedId) {
+                setTargetStudentId(resolvedId.toString());
               }
+            } else if (currentStudentId) {
+              setTargetStudentId(currentStudentId.toString());
             } else {
               setStudents([]);
               setSelectedStudent(null);
@@ -155,19 +172,19 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
 
   // Calculate books currently held by selected student
   const studentIssuedBooks = useMemo(() => {
-    const sId = parseInt(targetStudentId, 10);
+    const sId = parseInt(effectiveStudentId, 10);
     if (isNaN(sId) || sId <= 0) return [];
     return allBooks.filter((b) => b.student?.id === sId && !b.isAvailable);
-  }, [allBooks, targetStudentId]);
+  }, [allBooks, effectiveStudentId]);
 
   // Single copy per title check (must stay above early return to satisfy Rules of Hooks)
   const alreadyHasThisTitle = useMemo(() => {
-    if (!group || !targetStudentId) return false;
+    if (!group || !effectiveStudentId) return false;
     const targetTitle = group.name.trim().toLowerCase();
     return studentIssuedBooks.some(
       (b) => b.name && b.name.trim().toLowerCase() === targetTitle
     );
-  }, [studentIssuedBooks, group, targetStudentId]);
+  }, [studentIssuedBooks, group, effectiveStudentId]);
 
   if (!isOpen || !group) return null;
 
@@ -341,8 +358,8 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
 
   const borrowerDisplayName = selectedStudent
     ? selectedStudent.name
-    : targetStudentId
-    ? `Student #${targetStudentId}`
+    : effectiveStudentId
+    ? `Student #${effectiveStudentId}`
     : 'This user';
 
   const handleIdChange = (idVal: string) => {
@@ -371,7 +388,7 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
       return;
     }
 
-    const sId = parseInt(targetStudentId, 10);
+    const sId = parseInt(effectiveStudentId, 10);
     if (isNaN(sId) || sId <= 0) {
       showToast('Please enter or select a valid Student ID.', 'error');
       return;
@@ -769,7 +786,7 @@ export const CopiesModal: React.FC<CopiesModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isIssuing || isLimitReached || alreadyHasThisTitle || !targetStudentId}
+                  disabled={isIssuing || isLimitReached || alreadyHasThisTitle || !effectiveStudentId}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition shadow-sm shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isIssuing ? (

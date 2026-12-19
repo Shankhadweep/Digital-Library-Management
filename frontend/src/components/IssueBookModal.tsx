@@ -48,10 +48,23 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const [loading, setLoading] = useState(false);
 
   const currentStudentId = studentId || studentProfile?.id;
+  const effectiveStudentId =
+    role === 'STUDENT'
+      ? targetStudentId || (currentStudentId ? currentStudentId.toString() : '')
+      : targetStudentId;
 
   // Fetch all registered students and all books when modal opens
   useEffect(() => {
     if (!isOpen) return;
+
+    if (role === 'STUDENT') {
+      if (studentProfile) {
+        setSelectedStudent(studentProfile);
+      }
+      if (currentStudentId) {
+        setTargetStudentId(currentStudentId.toString());
+      }
+    }
 
     let isMounted = true;
     const loadData = async () => {
@@ -61,15 +74,19 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
         if (role === 'STUDENT') {
           const [selfStudent, bookList] = await Promise.all([
             studentService.getCurrentStudentDetails().catch(() => studentProfile),
-            bookService.getAllBooks(),
+            bookService.getAllBooks().catch(() => []),
           ]);
 
           if (isMounted) {
             setAllBooks(bookList);
-            if (selfStudent) {
-              setStudents([selfStudent]);
-              setSelectedStudent(selfStudent);
-              setTargetStudentId(selfStudent.id ? selfStudent.id.toString() : '');
+            const resolved = selfStudent || studentProfile;
+            if (resolved) {
+              setStudents([resolved]);
+              setSelectedStudent(resolved);
+              const resolvedId = resolved.id || currentStudentId;
+              setTargetStudentId(resolvedId ? resolvedId.toString() : '');
+            } else if (currentStudentId) {
+              setTargetStudentId(currentStudentId.toString());
             } else {
               setStudents([]);
               setSelectedStudent(null);
@@ -149,10 +166,10 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
   // Calculate books currently held by the selected borrower
   const studentIssuedBooks = useMemo(() => {
-    const sId = parseInt(targetStudentId, 10);
+    const sId = parseInt(effectiveStudentId, 10);
     if (isNaN(sId) || sId <= 0) return [];
     return allBooks.filter((b) => b.student?.id === sId && !b.isAvailable);
-  }, [allBooks, targetStudentId]);
+  }, [allBooks, effectiveStudentId]);
 
   // Multiple copies detection for the book being issued
   const bookCopies = useMemo(() => {
@@ -168,17 +185,17 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
   // Single copy per title check
   const alreadyHasThisTitle = useMemo(() => {
-    if (!book || !targetStudentId) return false;
+    if (!book || !effectiveStudentId) return false;
     const targetTitle = book.name.trim().toLowerCase();
     return studentIssuedBooks.some(
       (b) => b.name && b.name.trim().toLowerCase() === targetTitle
     );
-  }, [studentIssuedBooks, book, targetStudentId]);
+  }, [studentIssuedBooks, book, effectiveStudentId]);
 
   const borrowerDisplayName = selectedStudent
     ? selectedStudent.name
-    : targetStudentId
-    ? `Student #${targetStudentId}`
+    : effectiveStudentId
+    ? `Student #${effectiveStudentId}`
     : 'This user';
 
   if (!isOpen || !book || !isAuthenticated || role === 'GUEST') return null;
@@ -186,7 +203,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const sId = parseInt(targetStudentId, 10);
+    const sId = parseInt(effectiveStudentId, 10);
     if (isNaN(sId) || sId <= 0) {
       showToast('Please enter or select a valid Student ID.', 'error');
       return;
@@ -640,7 +657,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={loading || !targetStudentId || isLimitReached || alreadyHasThisTitle}
+              disabled={loading || !effectiveStudentId || isLimitReached || alreadyHasThisTitle}
               className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl transition shadow-sm ${
                 isLimitReached || alreadyHasThisTitle
                   ? 'bg-rose-600 text-white opacity-80 cursor-not-allowed shadow-none'
