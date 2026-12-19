@@ -27,6 +27,12 @@ const LEGACY_LOCAL_KEY = 'lib_borrow_requests_v1';
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
+// Monotonic sync generation & single-flight locks to prevent stale GET responses from resurrecting mutated requests
+let syncGeneration = 0;
+let inFlightSync: Promise<BorrowRequest[]> | null = null;
+let activeMutationCount = 0;
+const inFlightMutations = new Map<string, Partial<BorrowRequest>>();
+
 export const getRemainingApprovalMs = (requestedAt: string, now = Date.now()): number => {
   const createdMs = new Date(requestedAt).getTime();
   if (Number.isNaN(createdMs)) return APPROVAL_EXPIRY_MS;
@@ -54,7 +60,6 @@ export const formatRemainingApprovalTime = (requestedAt: string, now = Date.now(
 const readStorage = (): BorrowRequest[] => {
   if (typeof window === 'undefined') return [];
   try {
-    // Clean up legacy shared localStorage key to prevent cross-tab Student/Admin leakage
     localStorage.removeItem(LEGACY_LOCAL_KEY);
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
@@ -175,69 +180,97 @@ export const borrowRequestStore = {
       );
   },
 
-  // Sync with backend server (strictly skipped for unauthenticated guests)
-  syncWithBackend: async (): Promise<BorrowRequest[]> => {
+  // Single-flight sync with generation guard so stale GET responses never revert in-flight mutations
+  syncWithBackend: async (force = false): Promise<BorrowRequest[]> => {
     if (!getActiveAuthToken()) {
       return [];
     }
-    try {
-      const response = await apiClient.get<any[]>('/borrow-requests');
-      if (Array.isArray(response.data)) {
-        const now = Date.now();
-        const serverRequests: BorrowRequest[] = response.data
-          .map((item) => ({
-            id: item.requestId || (item.id ? String(item.id) : `req-${Date.now()}`),
-            requestType: (item.requestType || 'ISSUE').toUpperCase() as 'ISSUE' | 'RETURN',
-            bookId: item.bookId || 0,
-            bookName: item.bookName || '',
-            bookGenre: item.bookGenre || '',
-            bookAuthor: item.bookAuthor || 'Unknown',
-            studentId: item.studentId || 0,
-            studentName: item.studentName || `Student #${item.studentId}`,
-            studentRollNumber: item.studentRollNumber || `CS-${item.studentId}`,
-            studentDepartment: item.studentDepartment || 'General',
-            status: (item.status || 'PENDING').toUpperCase() as BorrowRequest['status'],
-            requestedAt: item.requestedAt ? new Date(item.requestedAt).toISOString() : new Date().toISOString(),
-            resolvedAt: item.resolvedAt ? new Date(item.resolvedAt).toISOString() : undefined,
-            note: item.note || '',
-            fine: item.fine || 0,
-          }))
-          .filter((r) => !isRequestExpired(r, now));
-
-        // Keep only very recent local in-flight requests (< 15s) not yet returned by server;
-        // expired or server-deleted requests are never resurrected.
-        const local = readStorage();
-        const mergedMap = new Map<string, BorrowRequest>();
-        serverRequests.forEach((r) => mergedMap.set(r.id, r));
-        local.forEach((r) => {
-          const ageMs = now - new Date(r.requestedAt).getTime();
-          if (!mergedMap.has(r.id) && ageMs >= 0 && ageMs < 15_000 && !isRequestExpired(r, now)) {
-            mergedMap.set(r.id, r);
-          }
-        });
-
-        const updated = Array.from(mergedMap.values()).sort(
-          (a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
-        );
-
-        const prevJson = sessionStorage.getItem(STORAGE_KEY) || '[]';
-        const newJson = JSON.stringify(updated);
-        if (prevJson !== newJson) {
-          writeStorage(updated);
-          notifyListeners();
-        }
-        return updated;
-      }
-    } catch {
-      // Backend not reached or offline; fall back to local tab cache
+    if (!force && activeMutationCount > 0) {
+      return borrowRequestStore.getAll();
     }
-    return borrowRequestStore.getAll();
+    if (inFlightSync && !force) {
+      return inFlightSync;
+    }
+
+    const requestGeneration = ++syncGeneration;
+
+    const runSync = async (): Promise<BorrowRequest[]> => {
+      try {
+        const response = await apiClient.get<any[]>('/borrow-requests');
+        // Discard stale response if a mutation or newer sync started while this GET was in flight
+        if (requestGeneration !== syncGeneration) {
+          return borrowRequestStore.getAll();
+        }
+
+        if (Array.isArray(response.data)) {
+          const now = Date.now();
+          const serverRequests: BorrowRequest[] = response.data
+            .map((item) => {
+              const id = item.requestId || (item.id ? String(item.id) : `req-${Date.now()}`);
+              const base: BorrowRequest = {
+                id,
+                requestType: (item.requestType || 'ISSUE').toUpperCase() as 'ISSUE' | 'RETURN',
+                bookId: item.bookId || 0,
+                bookName: item.bookName || '',
+                bookGenre: item.bookGenre || '',
+                bookAuthor: item.bookAuthor || 'Unknown',
+                studentId: item.studentId || 0,
+                studentName: item.studentName || `Student #${item.studentId}`,
+                studentRollNumber: item.studentRollNumber || `CS-${item.studentId}`,
+                studentDepartment: item.studentDepartment || 'General',
+                status: (item.status || 'PENDING').toUpperCase() as BorrowRequest['status'],
+                requestedAt: item.requestedAt ? new Date(item.requestedAt).toISOString() : new Date().toISOString(),
+                resolvedAt: item.resolvedAt ? new Date(item.resolvedAt).toISOString() : undefined,
+                note: item.note || '',
+                fine: item.fine || 0,
+              };
+              const pendingPatch = inFlightMutations.get(id);
+              return pendingPatch ? { ...base, ...pendingPatch } : base;
+            })
+            .filter((r) => !isRequestExpired(r, now));
+
+          const local = readStorage();
+          const mergedMap = new Map<string, BorrowRequest>();
+          serverRequests.forEach((r) => mergedMap.set(r.id, r));
+          local.forEach((r) => {
+            const ageMs = now - new Date(r.requestedAt).getTime();
+            if (!mergedMap.has(r.id) && ageMs >= 0 && ageMs < 15_000 && !isRequestExpired(r, now)) {
+              mergedMap.set(r.id, r);
+            }
+          });
+
+          const updated = Array.from(mergedMap.values()).sort(
+            (a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
+          );
+
+          const prevJson = sessionStorage.getItem(STORAGE_KEY) || '[]';
+          const newJson = JSON.stringify(updated);
+          if (prevJson !== newJson) {
+            writeStorage(updated);
+            notifyListeners();
+          }
+          return updated;
+        }
+      } catch {
+        // Backend not reached or offline; fall back to local tab cache
+      } finally {
+        if (inFlightSync === currentPromise) {
+          inFlightSync = null;
+        }
+      }
+      return borrowRequestStore.getAll();
+    };
+
+    const currentPromise = runSync();
+    inFlightSync = currentPromise;
+    return currentPromise;
   },
 
   create: (
     book: Book,
     student: Student | { id: number; name?: string; rollNumber?: string; department?: string }
   ): BorrowRequest => {
+    syncGeneration++;
     const all = borrowRequestStore.getAll();
     const newRequest: BorrowRequest = {
       id: `req-issue-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -273,7 +306,7 @@ export const borrowRequestStore = {
         status: 'PENDING',
       })
       .then(() => {
-        borrowRequestStore.syncWithBackend();
+        borrowRequestStore.syncWithBackend(true);
       })
       .catch((err) => {
         console.warn('Backend server save failed for borrow request, stored locally', err);
@@ -287,6 +320,7 @@ export const borrowRequestStore = {
     student: Student | { id: number; name?: string; rollNumber?: string; department?: string },
     fine: number = 0
   ): BorrowRequest => {
+    syncGeneration++;
     const all = borrowRequestStore.getAll();
     const newRequest: BorrowRequest = {
       id: `req-return-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -324,7 +358,7 @@ export const borrowRequestStore = {
         fine: newRequest.fine,
       })
       .then(() => {
-        borrowRequestStore.syncWithBackend();
+        borrowRequestStore.syncWithBackend(true);
       })
       .catch((err) => {
         console.warn('Backend server save failed for return request, stored locally', err);
@@ -343,28 +377,36 @@ export const borrowRequestStore = {
     const target = all.find((r) => r.id === requestId);
     if (!target) return null;
 
-    target.status = 'APPROVED';
-    target.resolvedAt = new Date().toISOString();
-    if (allocatedBookId !== undefined) {
-      target.bookId = allocatedBookId;
-    }
-    if (note) {
-      target.note = note;
-    }
+    syncGeneration++;
+    activeMutationCount++;
+    const resolvedAt = new Date().toISOString();
+    const patch: Partial<BorrowRequest> = {
+      status: 'APPROVED',
+      resolvedAt,
+      ...(allocatedBookId !== undefined ? { bookId: allocatedBookId } : {}),
+      ...(note ? { note } : {}),
+    };
+    const mutatedIds = [requestId];
+    inFlightMutations.set(requestId, patch);
+
+    Object.assign(target, patch);
 
     if (target.requestType === 'ISSUE') {
       const approvedTitle = target.bookName?.trim().toLowerCase();
-      const nowIso = new Date().toISOString();
-
       all.forEach((other) => {
         if (other.id === target.id || other.status !== 'PENDING' || other.requestType !== 'ISSUE') {
           return;
         }
         const sameTitle = approvedTitle && other.bookName?.trim().toLowerCase() === approvedTitle;
         if (sameTitle && remainingFreeCopiesCount !== undefined && remainingFreeCopiesCount <= 0) {
-          other.status = 'REJECTED';
-          other.resolvedAt = nowIso;
-          other.note = `Auto-rejected: All copies of "${target.bookName}" have been issued.`;
+          const otherPatch: Partial<BorrowRequest> = {
+            status: 'REJECTED',
+            resolvedAt,
+            note: `Auto-rejected: All copies of "${target.bookName}" have been issued.`,
+          };
+          mutatedIds.push(other.id);
+          inFlightMutations.set(other.id, otherPatch);
+          Object.assign(other, otherPatch);
         }
       });
     }
@@ -374,10 +416,11 @@ export const borrowRequestStore = {
 
     try {
       await apiClient.post(`/borrow-requests/${encodeURIComponent(requestId)}/approve`);
-    } catch (err) {
-      console.warn('Backend server approve notice:', err);
+    } finally {
+      mutatedIds.forEach((id) => inFlightMutations.delete(id));
+      activeMutationCount = Math.max(0, activeMutationCount - 1);
+      await borrowRequestStore.syncWithBackend(true);
     }
-    await borrowRequestStore.syncWithBackend();
 
     return target;
   },
@@ -387,18 +430,31 @@ export const borrowRequestStore = {
     const target = all.find((r) => r.id === requestId);
     if (!target) return null;
 
-    target.status = 'REJECTED';
-    target.resolvedAt = new Date().toISOString();
-    if (note) target.note = note;
+    syncGeneration++;
+    activeMutationCount++;
+    const patch: Partial<BorrowRequest> = {
+      status: 'REJECTED',
+      resolvedAt: new Date().toISOString(),
+      ...(note ? { note } : {}),
+    };
+    inFlightMutations.set(requestId, patch);
+
+    Object.assign(target, patch);
     writeStorage(all);
     notifyListeners();
 
     try {
       await apiClient.post(`/borrow-requests/${encodeURIComponent(requestId)}/reject`, { note });
     } catch (err) {
-      console.warn('Backend server reject notice:', err);
+      inFlightMutations.delete(requestId);
+      activeMutationCount = Math.max(0, activeMutationCount - 1);
+      await borrowRequestStore.syncWithBackend(true);
+      throw err;
     }
-    await borrowRequestStore.syncWithBackend();
+
+    inFlightMutations.delete(requestId);
+    activeMutationCount = Math.max(0, activeMutationCount - 1);
+    await borrowRequestStore.syncWithBackend(true);
 
     return target;
   },
@@ -408,17 +464,25 @@ export const borrowRequestStore = {
     const target = all.find((r) => r.id === requestId);
     if (!target) return null;
 
-    target.status = 'CANCELLED';
-    target.resolvedAt = new Date().toISOString();
+    syncGeneration++;
+    activeMutationCount++;
+    const patch: Partial<BorrowRequest> = {
+      status: 'CANCELLED',
+      resolvedAt: new Date().toISOString(),
+    };
+    inFlightMutations.set(requestId, patch);
+
+    Object.assign(target, patch);
     writeStorage(all);
     notifyListeners();
 
     apiClient
       .post(`/borrow-requests/${encodeURIComponent(requestId)}/cancel`)
-      .then(() => {
-        borrowRequestStore.syncWithBackend();
-      })
-      .catch(() => {});
+      .finally(() => {
+        inFlightMutations.delete(requestId);
+        activeMutationCount = Math.max(0, activeMutationCount - 1);
+        borrowRequestStore.syncWithBackend(true);
+      });
 
     return target;
   },
@@ -426,6 +490,8 @@ export const borrowRequestStore = {
   // Clear all borrow requests in current tab session
   clearAll: () => {
     try {
+      syncGeneration++;
+      inFlightMutations.clear();
       sessionStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(LEGACY_LOCAL_KEY);
       notifyListeners();
@@ -442,7 +508,7 @@ if (typeof window !== 'undefined') {
     try {
       const sse = new EventSource(`${API_BASE_URL}/borrow-requests/stream`);
       sse.addEventListener('REQUEST_UPDATE', () => {
-        if (getActiveAuthToken()) {
+        if (getActiveAuthToken() && activeMutationCount === 0) {
           borrowRequestStore.syncWithBackend();
         }
       });
@@ -455,22 +521,22 @@ if (typeof window !== 'undefined') {
   };
   initSseStream();
 
-  // Rapid background auto-sync polling (only when authenticated)
+  // Single background polling loop (coalesced via single-flight; pauses during active mutations)
   setInterval(() => {
-    if (!document.hidden && getActiveAuthToken()) {
+    if (!document.hidden && getActiveAuthToken() && activeMutationCount === 0) {
       borrowRequestStore.pruneExpired();
       borrowRequestStore.syncWithBackend();
     }
-  }, 1500);
+  }, 2500);
 
   // Sync immediately when the window gains focus or tab becomes visible
   window.addEventListener('focus', () => {
-    if (getActiveAuthToken()) {
+    if (getActiveAuthToken() && activeMutationCount === 0) {
       borrowRequestStore.syncWithBackend();
     }
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && getActiveAuthToken()) {
+    if (!document.hidden && getActiveAuthToken() && activeMutationCount === 0) {
       borrowRequestStore.syncWithBackend();
     }
   });

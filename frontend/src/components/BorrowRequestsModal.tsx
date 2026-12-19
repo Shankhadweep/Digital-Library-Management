@@ -84,16 +84,8 @@ export const BorrowRequestsModal: React.FC<BorrowRequestsModalProps> = ({
         if (latest) setRequests(latest);
       });
 
-      // Ultra-rapid 600ms live sync while modal is open so newly submitted requests pop up instantaneously
-      const liveInterval = setInterval(() => {
-        borrowRequestStore.syncWithBackend().then((latest) => {
-          if (latest) setRequests(latest);
-        });
-      }, 600);
-
       const unsubscribe = borrowRequestStore.subscribe(loadRequests);
       return () => {
-        clearInterval(liveInterval);
         unsubscribe();
       };
     }
@@ -279,13 +271,20 @@ export const BorrowRequestsModal: React.FC<BorrowRequestsModalProps> = ({
   };
 
   const handleReject = async (req: BorrowRequest) => {
-    await borrowRequestStore.reject(req.id, 'Rejected by Admin');
-    window.dispatchEvent(new CustomEvent('borrow-requests-updated'));
-    showToast(
-      `${req.requestType === 'RETURN' ? 'Return' : 'Borrow'} request for "${req.bookName}" by ${req.studentName} was rejected.`,
-      'info',
-      'Request Rejected'
-    );
+    try {
+      setProcessingId(req.id);
+      await borrowRequestStore.reject(req.id, 'Rejected by Admin');
+      showToast(
+        `${req.requestType === 'RETURN' ? 'Return' : 'Borrow'} request for "${req.bookName}" by ${req.studentName} was rejected.`,
+        'info',
+        'Request Rejected'
+      );
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Failed to reject request';
+      showToast(errorMsg, 'error', 'Rejection Failed');
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   if (!isOpen) return null;
