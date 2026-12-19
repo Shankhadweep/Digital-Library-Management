@@ -1,20 +1,25 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Transaction, TransactionStatus, TransactionType, ListTransactionFilter } from '../types';
+import { TransactionStatus, TransactionType } from '../types';
 import { transactionStore } from '../api/transactionStore';
+import { borrowRequestStore } from '../api/borrowRequestStore';
+import { AuditItem, buildAndFilterAuditItems } from '../utils/auditUtils';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { 
-  X, 
-  History, 
-  Loader2, 
-  ArrowDownRight, 
-  ArrowUpLeft, 
-  BookOpen, 
-  User, 
-  Calendar, 
-  RefreshCw, 
-  RotateCcw 
+import {
+  X,
+  History,
+  Loader2,
+  ArrowDownRight,
+  ArrowUpLeft,
+  BookOpen,
+  User,
+  Calendar,
+  RefreshCw,
+  RotateCcw,
+  Clock,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 
 interface TransactionModalProps {
@@ -26,7 +31,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
   const { role, studentId: loggedInStudentId } = useAuth();
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [auditItems, setAuditItems] = useState<AuditItem[]>([]);
 
   // Filters
   const [status, setStatus] = useState<string>('');
@@ -38,19 +43,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
     try {
       if (!isSilent) setLoading(true);
 
-      const filter: ListTransactionFilter = {
-        status: status ? (status as TransactionStatus) : undefined,
-        transactionType: type ? (type as TransactionType) : undefined,
-        studentId: studentId
-          ? parseInt(studentId, 10)
-          : role === 'STUDENT' && loggedInStudentId
+      const scopedStudentId =
+        role === 'STUDENT' && loggedInStudentId
           ? loggedInStudentId
-          : undefined,
-        bookId: bookId ? parseInt(bookId, 10) : undefined,
-      };
+          : studentId
+          ? parseInt(studentId, 10)
+          : undefined;
 
-      const data = await transactionStore.query(filter);
-      setTransactions(data);
+      const parsedBookId = bookId ? parseInt(bookId, 10) : undefined;
+
+      const [txns, reqs] = await Promise.all([
+        transactionStore.query({ studentId: scopedStudentId }),
+        borrowRequestStore.syncWithBackend().catch(() => borrowRequestStore.getAll()),
+      ]);
+
+      const scopedReqs =
+        role === 'STUDENT' && loggedInStudentId
+          ? reqs.filter((r) => r.studentId === loggedInStudentId)
+          : reqs;
+
+      const items = buildAndFilterAuditItems(txns, scopedReqs, {
+        type: (type as TransactionType) || '',
+        status: (status as TransactionStatus) || '',
+        studentId: scopedStudentId,
+        bookId: parsedBookId,
+      });
+
+      setAuditItems(items);
     } catch (err: unknown) {
       if (!isSilent) {
         const errorMsg = err instanceof Error ? err.message : 'Error fetching transactions';
@@ -61,34 +80,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
     }
   }, [status, type, studentId, bookId, role, loggedInStudentId, showToast]);
 
-  // Automatically fetch transactions whenever the modal opens, filters change, or admin updates
   useEffect(() => {
     if (!isOpen) return;
 
-    // Initial load
     handleFetch(false);
 
-    // 1. In-app real-time subscription (fires as soon as admin updates)
-    const unsubscribe = transactionStore.subscribe(() => {
-      handleFetch(true);
-    });
-
-    // 2. Cross-component / cross-tab update event listeners
     const handleUpdate = () => {
       handleFetch(true);
     };
     window.addEventListener('transactions-updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
+    window.addEventListener('borrow-requests-updated', handleUpdate);
 
-    // 3. Periodic background sync while open (detects external backend updates)
     const syncTimer = setInterval(() => {
       handleFetch(true);
-    }, 2500);
+    }, 3000);
 
     return () => {
-      unsubscribe();
       window.removeEventListener('transactions-updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
+      window.removeEventListener('borrow-requests-updated', handleUpdate);
       clearInterval(syncTimer);
     };
   }, [isOpen, handleFetch]);
@@ -102,9 +111,72 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
     setBookId('');
   };
 
-  const totalCount = transactions.length;
-  const issueCount = transactions.filter((t) => t.transactionType === 'ISSUE').length;
-  const returnCount = transactions.filter((t) => t.transactionType === 'RETURN').length;
+  const totalCount = auditItems.length;
+  const issueCount = auditItems.filter((i) => i.type === 'ISSUE').length;
+  const returnCount = auditItems.filter((i) => i.type === 'RETURN').length;
+  const pendingCount = auditItems.filter((i) => i.status === 'PENDING').length;
+  const approvedCount = auditItems.filter((i) => i.status === 'APPROVED').length;
+  const rejectedCount = auditItems.filter((i) => i.status === 'REJECTED').length;
+
+  const getTypeBadge = (itemType: TransactionType) => {
+    switch (itemType) {
+      case 'ISSUE':
+        return {
+          label: 'ISSUE',
+          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          icon: <ArrowDownRight className="w-3 h-3" />,
+        };
+      case 'RETURN':
+        return {
+          label: 'RETURN',
+          cls: 'bg-blue-50 text-blue-700 border-blue-200',
+          icon: <ArrowUpLeft className="w-3 h-3" />,
+        };
+      case 'BORROW_REQUEST':
+        return {
+          label: 'BORROW REQUEST',
+          cls: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+          icon: <ArrowDownRight className="w-3 h-3" />,
+        };
+      case 'RETURN_REQUEST':
+        return {
+          label: 'RETURN REQUEST',
+          cls: 'bg-purple-50 text-purple-700 border-purple-200',
+          icon: <ArrowUpLeft className="w-3 h-3" />,
+        };
+    }
+  };
+
+  const getStatusBadge = (itemStatus: TransactionStatus) => {
+    switch (itemStatus) {
+      case 'SUCCESS':
+        return {
+          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          icon: <CheckCircle2 className="w-3 h-3" />,
+        };
+      case 'APPROVED':
+        return {
+          cls: 'bg-teal-50 text-teal-700 border-teal-200',
+          icon: <CheckCircle2 className="w-3 h-3" />,
+        };
+      case 'PENDING':
+        return {
+          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+          icon: <Clock className="w-3 h-3" />,
+        };
+      case 'REJECTED':
+      case 'FAILED':
+        return {
+          cls: 'bg-rose-50 text-rose-700 border-rose-200',
+          icon: <XCircle className="w-3 h-3" />,
+        };
+      case 'CANCELLED':
+        return {
+          cls: 'bg-slate-100 text-slate-600 border-slate-200',
+          icon: <XCircle className="w-3 h-3" />,
+        };
+    }
+  };
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
@@ -124,7 +196,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Latest actions by the administrator shown first • Updates automatically in real time
+                Issues, returns, and borrow/return approval statuses • Updates automatically in real time
               </p>
             </div>
           </div>
@@ -144,13 +216,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                 Type
               </label>
               <select
+                aria-label="Filter by Type"
                 value={type}
                 onChange={(e) => setType(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
               >
                 <option value="">All Types</option>
-                <option value="ISSUE">Issue Only</option>
-                <option value="RETURN">Return Only</option>
+                <option value="ISSUE">Issue</option>
+                <option value="RETURN">Return</option>
+                <option value="BORROW_REQUEST">Borrow Request</option>
+                <option value="RETURN_REQUEST">Return Request</option>
               </select>
             </div>
             <div>
@@ -158,13 +233,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                 Status
               </label>
               <select
+                aria-label="Filter by Status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
               >
                 <option value="">All Statuses</option>
                 <option value="SUCCESS">Success</option>
+                <option value="APPROVED">Approved</option>
                 <option value="PENDING">Pending</option>
+                <option value="REJECTED">Rejected</option>
+                <option value="CANCELLED">Cancelled</option>
                 <option value="FAILED">Failed</option>
               </select>
             </div>
@@ -174,10 +253,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
               </label>
               <input
                 type="number"
-                placeholder="e.g. 2"
-                value={studentId}
+                aria-label="Filter by Student ID"
+                disabled={role === 'STUDENT'}
+                placeholder={role === 'STUDENT' && loggedInStudentId ? String(loggedInStudentId) : 'e.g. 2'}
+                value={role === 'STUDENT' && loggedInStudentId ? String(loggedInStudentId) : studentId}
                 onChange={(e) => setStudentId(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
+                className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400 disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
             <div>
@@ -186,6 +267,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
               </label>
               <input
                 type="number"
+                aria-label="Filter by Book ID"
                 placeholder="e.g. 1"
                 value={bookId}
                 onChange={(e) => setBookId(e.target.value)}
@@ -194,13 +276,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-1 text-xs">
-            <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
               <span>Total: <strong className="text-slate-800">{totalCount}</strong></span>
               <span>•</span>
               <span className="text-emerald-700">Issues: <strong>{issueCount}</strong></span>
               <span>•</span>
               <span className="text-blue-700">Returns: <strong>{returnCount}</strong></span>
+              <span>•</span>
+              <span className="text-amber-700">Pending: <strong>{pendingCount}</strong></span>
+              <span>•</span>
+              <span className="text-teal-700">Approved: <strong>{approvedCount}</strong></span>
+              <span>•</span>
+              <span className="text-rose-700">Rejected: <strong>{rejectedCount}</strong></span>
             </div>
             <div className="flex items-center gap-2">
               {(type || status || studentId || bookId) && (
@@ -226,17 +314,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
 
         {/* Results Area */}
         <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
-          {loading && transactions.length === 0 ? (
+          {loading && auditItems.length === 0 ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-400">
               <Loader2 className="w-6 h-6 animate-spin text-slate-600" />
               <span className="text-xs">Loading transaction records...</span>
             </div>
-          ) : transactions.length === 0 ? (
+          ) : auditItems.length === 0 ? (
             <div className="text-center py-12 border border-dashed border-slate-200 rounded-2xl p-6 space-y-2">
               <History className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-              <p className="text-xs font-semibold text-slate-700">No Transactions Yet</p>
+              <p className="text-xs font-semibold text-slate-700">No Matching Transactions</p>
               <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
-                All database and store transactions have been cleared. As soon as you issue or return a book, the action will automatically appear here in real time.
+                {(type || status || studentId || bookId)
+                  ? 'No transactions or approval requests match the selected filters.'
+                  : 'All database and store transactions are currently empty. As soon as a request is submitted, approved, rejected, issued, or returned, it will appear here in real time.'}
               </p>
               {(type || status || studentId || bookId) && (
                 <button
@@ -248,10 +338,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
               )}
             </div>
           ) : (
-            transactions.map((t, idx) => {
-              const isIssue = t.transactionType === 'ISSUE';
-              const formattedDate = t.createdAt
-                ? new Date(t.createdAt).toLocaleString(undefined, {
+            auditItems.map((item, idx) => {
+              const typeBadge = getTypeBadge(item.type);
+              const statusBadge = getStatusBadge(item.status);
+              const formattedDate = item.timestamp
+                ? new Date(item.timestamp).toLocaleString(undefined, {
                     month: 'short',
                     day: 'numeric',
                     year: 'numeric',
@@ -263,7 +354,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
 
               return (
                 <div
-                  key={t.externalTxnId || t.id || idx}
+                  key={item.key}
                   className="p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 transition shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1.5 min-w-0 flex-1">
@@ -274,26 +365,21 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                       </span>
 
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          isIssue
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-blue-50 text-blue-700 border border-blue-200'
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${typeBadge.cls}`}
                       >
-                        {isIssue ? (
-                          <ArrowDownRight className="w-3 h-3" />
-                        ) : (
-                          <ArrowUpLeft className="w-3 h-3" />
-                        )}
-                        {t.transactionType}
+                        {typeBadge.icon}
+                        {typeBadge.label}
                       </span>
 
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                        {t.transactionStatus || 'SUCCESS'}
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusBadge.cls}`}
+                      >
+                        {statusBadge.icon}
+                        {item.status}
                       </span>
 
-                      <span className="font-mono text-[10px] text-slate-400 truncate">
-                        ID: {t.externalTxnId}
+                      <span className="font-mono text-[10px] text-slate-400 truncate max-w-[180px]">
+                        ID: {item.idLabel}
                       </span>
                     </div>
 
@@ -302,30 +388,36 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                       <div className="flex items-center gap-2 truncate">
                         <BookOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate text-slate-800">
-                          Book: <strong>{t.book?.name || (t.book?.id ? `Book #${t.book.id}` : 'Book')}</strong>
-                          {t.book?.id && <span className="text-slate-400 text-[11px] ml-1">(#{t.book.id})</span>}
+                          Book: <strong>{item.bookName}</strong>
+                          {item.bookId && <span className="text-slate-400 text-[11px] ml-1">(#{item.bookId})</span>}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2 truncate">
                         <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span className="truncate text-slate-800">
-                          Borrower: <strong>{t.student?.name || (t.student?.id ? `Student #${t.student.id}` : 'Student')}</strong>
-                          {t.student?.id && <span className="text-slate-400 text-[11px] ml-1">(#{t.student.id})</span>}
+                          Borrower: <strong>{item.studentName}</strong>
+                          {item.studentId && <span className="text-slate-400 text-[11px] ml-1">(#{item.studentId})</span>}
                         </span>
                       </div>
                     </div>
+
+                    {item.note && (
+                      <div className="text-[11px] text-slate-500 truncate pt-0.5">
+                        Note: {item.note}
+                      </div>
+                    )}
                   </div>
 
                   {/* Timestamp & fine */}
                   <div className="text-right sm:border-l sm:border-slate-100 sm:pl-3 shrink-0 flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-1">
                     <div className="flex items-center gap-1 font-medium text-slate-700 text-xs">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{isIssue ? `Issued: ${formattedDate}` : `Returned: ${formattedDate}`}</span>
+                      <span>{formattedDate}</span>
                     </div>
-                    {typeof t.fine === 'number' && t.fine > 0 ? (
+                    {item.fine > 0 ? (
                       <span className="text-[11px] font-bold text-rose-600">
-                        Fine: ${t.fine}
+                        Fine: ₹{item.fine}
                       </span>
                     ) : (
                       <span className="text-[10px] font-medium text-slate-400">

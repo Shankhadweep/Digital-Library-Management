@@ -25,8 +25,14 @@ export type Department =
   | 'BUSINESS'
   | (string & {});
 
-export type TransactionType = 'ISSUE' | 'RETURN';
-export type TransactionStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
+export type TransactionType = 'ISSUE' | 'RETURN' | 'BORROW_REQUEST' | 'RETURN_REQUEST';
+export type TransactionStatus =
+  | 'PENDING'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED';
 
 export interface Author {
   id: number;
