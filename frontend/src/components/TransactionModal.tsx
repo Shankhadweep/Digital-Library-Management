@@ -112,8 +112,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
   };
 
   const totalCount = auditItems.length;
-  const issueCount = auditItems.filter((i) => i.type === 'ISSUE').length;
-  const returnCount = auditItems.filter((i) => i.type === 'RETURN').length;
+  const issueCount = auditItems.filter((i) => i.category === 'ISSUE').length;
+  const returnCount = auditItems.filter((i) => i.category === 'RETURN').length;
   const pendingCount = auditItems.filter((i) => i.status === 'PENDING').length;
   const approvedCount = auditItems.filter((i) => i.status === 'APPROVED').length;
   const rejectedCount = auditItems.filter((i) => i.status === 'REJECTED').length;
@@ -222,10 +222,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({ isOpen, onCl
                 className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
               >
                 <option value="">All Types</option>
-                <option value="ISSUE">Issue</option>
+                <option value="ISSUE">Issue / Borrow</option>
                 <option value="RETURN">Return</option>
-                <option value="BORROW_REQUEST">Borrow Request</option>
-                <option value="RETURN_REQUEST">Return Request</option>
               </select>
             </div>
             <div>
